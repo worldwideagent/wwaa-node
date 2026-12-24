@@ -1,0 +1,10 @@
+{
+  "registry": "digests",
+  "description": "Digest algorithms.",
+  "document": "WWAP-CORE",
+  "revision": 1,
+  "entries": [
+    {"name": "shake256-512", "bytes": 64, "input": "ASCII name, 0x00, then P of core.md 4.1", "use": "new records", "status": "active"},
+    {"name": "sha256", "bytes": 32, "input": "as the profile that made the record states", "use": "reading records of earlier profiles only", "status": "retired"}
+  ]
+}

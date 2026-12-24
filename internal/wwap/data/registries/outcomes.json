@@ -1,0 +1,15 @@
+{
+  "registry": "outcomes",
+  "description": "Why an operation is unknown, failed or refused. The state decides what the caller may do. A name that the caller does not know changes nothing.",
+  "document": "WWAP-CORE",
+  "revision": 1,
+  "entries": [
+    {"code": "CLOSED_BY_CALLER", "meaning": "The caller closed it before it was decided", "status": "active"},
+    {"code": "NOT_DELIVERED_IN_TIME", "meaning": "No answer was stored within deliver_within_seconds", "status": "active"},
+    {"code": "NO_CAPACITY", "meaning": "The provider had declared the quote subject to availability and cannot supply it", "status": "active"},
+    {"code": "CHARGE_REFUSED", "meaning": "The payment method did not allow the charge", "status": "active"},
+    {"code": "COULD_NOT_COMPLETE", "meaning": "The provider tried and has no result", "status": "active"},
+    {"code": "WAITING_FOR_RECORD_KEEPER", "meaning": "The outcome of a charge is not known yet", "status": "active"},
+    {"code": "WAITING_FOR_SUBCONTRACTOR", "meaning": "A party that the provider engaged has not closed its part", "status": "active"}
+  ]
+}

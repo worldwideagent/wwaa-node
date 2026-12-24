@@ -1,0 +1,11 @@
+{
+  "registry": "service-kinds",
+  "description": "Kinds of service in a manifest.",
+  "document": "WWAP-CORE",
+  "revision": 1,
+  "entries": [
+    {"name": "answer", "meaning": "Answers one question about the input", "status": "active"},
+    {"name": "module", "meaning": "Returns a versioned set of facts, methods or tests", "status": "active"},
+    {"name": "action", "meaning": "Causes an effect outside the exchange. The terms name the effect", "status": "active"}
+  ]
+}

@@ -1,0 +1,23 @@
+{
+ "document": "WWAP-MESH",
+ "document_version": 1,
+ "group": "earlier-roots",
+ "about": "Whether a list of longer names continues one with this root and shorter names. The names are those of the group roots.",
+ "cases": [
+  {"id": "0-of-0", "requirements": ["MSH-004"], "shorter": 0, "longer": 0, "root": "shake256-512:664a24e4da324b8ba4b2319a0f71da9c8d77559e60892acf789433ae193bf71e72d70990a10fc2b2e86454259b0487366eea77082d90ab85e61f4238d02e1f30", "expect": {"continues": true}},
+  {"id": "0-of-5", "requirements": ["MSH-004"], "shorter": 0, "longer": 5, "root": "shake256-512:664a24e4da324b8ba4b2319a0f71da9c8d77559e60892acf789433ae193bf71e72d70990a10fc2b2e86454259b0487366eea77082d90ab85e61f4238d02e1f30", "expect": {"continues": true}},
+  {"id": "1-of-1", "requirements": ["MSH-004"], "shorter": 1, "longer": 1, "root": "shake256-512:2891ecebc60bdc82c46616265f5c2dd160eaf99605cd3ed41345971eceafa848558e4eb3fa087ebcf868279d020786dada0a84b7c7ade11d8f590fb4ae752926", "expect": {"continues": true}},
+  {"id": "1-of-17", "requirements": ["MSH-004"], "shorter": 1, "longer": 17, "root": "shake256-512:2891ecebc60bdc82c46616265f5c2dd160eaf99605cd3ed41345971eceafa848558e4eb3fa087ebcf868279d020786dada0a84b7c7ade11d8f590fb4ae752926", "expect": {"continues": true}},
+  {"id": "15-of-16", "requirements": ["MSH-004"], "shorter": 15, "longer": 16, "root": "shake256-512:6f5ccfb9ecbb72b73289605d498f4f9c50c6e709a6c3d6f0c26415ea789568cace7f8a0a5f3eb2fa4ed032893bf24fe760756bdc6efa2a89b0fc897bf7f994de", "expect": {"continues": true}},
+  {"id": "16-of-16", "requirements": ["MSH-004"], "shorter": 16, "longer": 16, "root": "shake256-512:962ef857c1d2b9ed03b4828885e1e010231205e29cfb85ad8c832ac2a2c09a39915c8b97e3056919b113ce64bb68c0eebf42aee4424a87efa31a506f56f9b103", "expect": {"continues": true}},
+  {"id": "16-of-17", "requirements": ["MSH-004"], "shorter": 16, "longer": 17, "root": "shake256-512:962ef857c1d2b9ed03b4828885e1e010231205e29cfb85ad8c832ac2a2c09a39915c8b97e3056919b113ce64bb68c0eebf42aee4424a87efa31a506f56f9b103", "expect": {"continues": true}},
+  {"id": "17-of-257", "requirements": ["MSH-004"], "shorter": 17, "longer": 257, "root": "shake256-512:48ccdac8e77b888d408cf0d6e95bc7a32e3846c5ebc0a4b1ad8c44b0395328dc10e1f31cee4cb96deacad58287f5d397526277923e687ed405051d517ccc071e", "expect": {"continues": true}},
+  {"id": "200-of-257", "requirements": ["MSH-004"], "shorter": 200, "longer": 257, "root": "shake256-512:48d19a3c80dfa46923a98913eee599778ac2ffa7041cc437a50159fb20f44d2c8225dc2f1405c2f52a3baeac6750c7dfc62a2bc5f2c42987af8becc006f4813c", "expect": {"continues": true}},
+  {"id": "255-of-256", "requirements": ["MSH-004"], "shorter": 255, "longer": 256, "root": "shake256-512:83562cf9a1c1e87f715dd0f60997b82b37eb055807f21d373b335150a3766506fdca9d6c60ded3f714b232c088eb38bf86248d737406e5bcdcaaf81117094361", "expect": {"continues": true}},
+  {"id": "256-of-257", "requirements": ["MSH-004"], "shorter": 256, "longer": 257, "root": "shake256-512:3d712290ff696493f9048fd886a2836a2b1b08938b0208d5660c6d3262bdc1f5f15f770468aabe92ec6129045eb4a115c2e861262983013052ab72be0ae9cfdc", "expect": {"continues": true}},
+  {"id": "257-of-257", "requirements": ["MSH-004"], "shorter": 257, "longer": 257, "root": "shake256-512:b63d7ab757e33e1d27addbbacee817941e84d720a9039ec2be5b2df72cfbe29c493b4a2dce7f0f846b3cfb78daccf00a2813e71a10a555cc424570e40b798843", "expect": {"continues": true}},
+  {"id": "4096-of-4097", "requirements": ["MSH-004"], "shorter": 4096, "longer": 4097, "root": "shake256-512:06c69055a8b8fed6ae0e3c422bea24af9df6f08121afae416623d064ddda7d6f5aa62452c6c5bc2aff92bee5231e354cb103d037f2358c7d1bcd39efc1dd49fe", "expect": {"continues": true}},
+  {"id": "another-list", "requirements": ["MSH-004", "MSH-013"], "shorter": 200, "longer": 257, "root": "shake256-512:533e6a1aee32ffd93f67a6a5c1d04a16cbce8ebbbd696e1de5f1c8d03a13d845b6346ab95598fef3776523b77d3f18e185ecfe3d276e93d8fc18c63bc2393f7e", "expect": {"continues": false}},
+  {"id": "longer-than-the-longer", "requirements": ["MSH-004"], "shorter": 17, "longer": 16, "root": "shake256-512:48ccdac8e77b888d408cf0d6e95bc7a32e3846c5ebc0a4b1ad8c44b0395328dc10e1f31cee4cb96deacad58287f5d397526277923e687ed405051d517ccc071e", "expect": {"error": "BINDING_MISMATCH"}}
+ ]
+}

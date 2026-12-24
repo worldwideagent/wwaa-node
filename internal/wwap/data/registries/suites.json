@@ -1,0 +1,13 @@
+{
+  "registry": "suites",
+  "description": "Signature suites. Sizes are in bytes.",
+  "document": "WWAP-CORE",
+  "revision": 1,
+  "entries": [
+    {"name": "slh-dsa-shake-128s", "public_key": 32, "signature": 7856, "standard": "FIPS 205", "verify": "required", "status": "active"},
+    {"name": "slh-dsa-shake-128f", "public_key": 32, "signature": 17088, "standard": "FIPS 205", "verify": "required", "status": "active"},
+    {"name": "slh-dsa-shake-256s", "public_key": 64, "signature": 29792, "standard": "FIPS 205", "verify": "optional", "status": "active"},
+    {"name": "slh-dsa-shake-256f", "public_key": 64, "signature": 49856, "standard": "FIPS 205", "verify": "optional", "status": "active"},
+    {"name": "ml-dsa-65", "public_key": 1952, "signature": 3309, "standard": "FIPS 204", "verify": "optional", "status": "active"}
+  ]
+}

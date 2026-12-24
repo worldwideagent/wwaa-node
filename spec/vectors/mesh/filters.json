@@ -1,0 +1,41 @@
+{
+ "document": "WWAP-MESH",
+ "document_version": 1,
+ "group": "filters",
+ "about": "Whether a listing matches the value of filter/1.",
+ "records": {
+  "full": {"type": "wwap.listing", "version": 1, "issuer": "shake256-512:0aecc6e8542c2776fa0ebcccf5059b8edcaf201eaf456edc75bf2f7dc981f9b2d667f081d424f1d87e052b6c497c389e5f8b01922b88e691b043bf1c916245f8", "listing_id": "pumps", "topics": ["/ops/cryo"], "kind": "assistance", "title": "Help with cryogenic pumps", "summary": "", "nodes": ["shake256-512:7c19c98b1b8de6e0f2fa09db74887a8fc8465dd37807fe5fbfa6a310f6e33618f19cb9883f6797ae24b722a402bdcc9734a364261a97b3e936525ff2fb19d75a"], "manifest": null, "price": {"asset_id": "fiat:EUR", "exponent": 2, "amount": "500"}, "payment": [], "availability": "open", "languages": ["de", "en"], "places": ["DE-BY", "IS"], "evidence": [{"kind": "wwap.observation", "digest": "shake256-512:6a3008c071d55aa52a408d127f7dadf15c8569e7a2b01614f5f245d422e08cc2e4d144307f226f36b94d1d9cddbf8c89b2bb0173ee08cd513c566647ebdea4fc"}], "facts": {"urn:example:seats": 40, "urn:example:colour": "blue"}, "revision": "1797940800", "withdrawn": false, "issued_at": "2026-12-22T12:00:00Z", "expires_at": "2027-03-22T12:00:00Z", "signatures": [{"suite": "urn:example:form-only/1", "key_id": "k00000000000000000000000000000000", "value": "AAAA"}]},
+  "little": {"type": "wwap.listing", "version": 1, "issuer": "shake256-512:0aecc6e8542c2776fa0ebcccf5059b8edcaf201eaf456edc75bf2f7dc981f9b2d667f081d424f1d87e052b6c497c389e5f8b01922b88e691b043bf1c916245f8", "listing_id": "pumps", "topics": ["/ops/cryo"], "kind": "assistance", "title": "Help with cryogenic pumps", "summary": "", "nodes": ["shake256-512:7c19c98b1b8de6e0f2fa09db74887a8fc8465dd37807fe5fbfa6a310f6e33618f19cb9883f6797ae24b722a402bdcc9734a364261a97b3e936525ff2fb19d75a"], "manifest": null, "price": null, "payment": [], "availability": "open", "languages": [], "places": [], "evidence": [], "facts": {}, "revision": "1797940800", "withdrawn": false, "issued_at": "2026-12-22T12:00:00Z", "expires_at": "2027-03-22T12:00:00Z", "signatures": [{"suite": "urn:example:form-only/1", "key_id": "k00000000000000000000000000000000", "value": "AAAA"}]}
+ },
+ "cases": [
+  {"id": "kind", "requirements": ["MSH-040"], "filter": {"kinds": ["assistance"]}, "listing": "full", "expect": {"matches": true}},
+  {"id": "other-kind", "requirements": ["MSH-040"], "filter": {"kinds": ["compute"]}, "listing": "full", "expect": {"matches": false}},
+  {"id": "one-of-two", "requirements": ["MSH-040"], "filter": {"kinds": ["assistance", "compute"]}, "listing": "full", "expect": {"matches": true}},
+  {"id": "availability", "requirements": ["MSH-040"], "filter": {"availability": ["closed"]}, "listing": "full", "expect": {"matches": false}},
+  {"id": "place", "requirements": ["MSH-040"], "filter": {"places": ["DE-BY"]}, "listing": "full", "expect": {"matches": true}},
+  {"id": "wider-place-is-another-text", "requirements": ["MSH-040"], "filter": {"places": ["DE"]}, "listing": "full", "expect": {"matches": false}},
+  {"id": "language", "requirements": ["MSH-040"], "filter": {"languages": ["en", "fr"]}, "listing": "full", "expect": {"matches": true}},
+  {"id": "language-in-capitals-is-another-text", "requirements": ["MSH-040"], "filter": {"languages": ["EN"]}, "listing": "full", "expect": {"matches": false}},
+  {"id": "evidence", "requirements": ["MSH-040"], "filter": {"evidence": ["wwap.observation"]}, "listing": "full", "expect": {"matches": true}},
+  {"id": "issuer", "requirements": ["MSH-040"], "filter": {"issuers": ["shake256-512:87af81f5170c170840fbd2f7d4ec18edb2d47ff8ad04988b954eefe601dbab34af3c52c5647fc4ff88c1e2970d75294cab89a7868d97e11ec8e1b286c279dd69"]}, "listing": "full", "expect": {"matches": false}},
+  {"id": "price-equal", "requirements": ["MSH-040"], "filter": {"max_price": {"asset_id": "fiat:EUR", "exponent": 2, "amount": "500"}}, "listing": "full", "expect": {"matches": true}},
+  {"id": "price-lower", "requirements": ["MSH-040"], "filter": {"max_price": {"asset_id": "fiat:EUR", "exponent": 2, "amount": "499"}}, "listing": "full", "expect": {"matches": false}},
+  {"id": "other-asset", "requirements": ["MSH-040"], "filter": {"max_price": {"asset_id": "fiat:CHF", "exponent": 2, "amount": "900"}}, "listing": "full", "expect": {"matches": false}},
+  {"id": "other-exponent", "requirements": ["MSH-040"], "filter": {"max_price": {"asset_id": "fiat:EUR", "exponent": 3, "amount": "5000"}}, "listing": "full", "expect": {"matches": false}},
+  {"id": "fact-equal", "requirements": ["MSH-040"], "filter": {"facts": [{"name": "urn:example:seats", "op": "eq", "value": 40}]}, "listing": "full", "expect": {"matches": true}},
+  {"id": "fact-at-least", "requirements": ["MSH-040"], "filter": {"facts": [{"name": "urn:example:seats", "op": "ge", "value": 41}]}, "listing": "full", "expect": {"matches": false}},
+  {"id": "fact-at-most", "requirements": ["MSH-040"], "filter": {"facts": [{"name": "urn:example:seats", "op": "le", "value": 40}]}, "listing": "full", "expect": {"matches": true}},
+  {"id": "fact-above-the-most", "requirements": ["MSH-040"], "filter": {"facts": [{"name": "urn:example:seats", "op": "le", "value": 39}]}, "listing": "full", "expect": {"matches": false}},
+  {"id": "fact-as-text", "requirements": ["MSH-040"], "filter": {"facts": [{"name": "urn:example:seats", "op": "eq", "value": "40"}]}, "listing": "full", "expect": {"matches": false}},
+  {"id": "fact-of-text", "requirements": ["MSH-040"], "filter": {"facts": [{"name": "urn:example:colour", "op": "eq", "value": "blue"}]}, "listing": "full", "expect": {"matches": true}},
+  {"id": "text-has-no-order", "requirements": ["MSH-040"], "filter": {"facts": [{"name": "urn:example:colour", "op": "ge", "value": 1}]}, "listing": "full", "expect": {"matches": false}},
+  {"id": "fact-that-is-missing", "requirements": ["MSH-040"], "filter": {"facts": [{"name": "urn:example:doors", "op": "le", "value": 5}]}, "listing": "full", "expect": {"matches": false}},
+  {"id": "both-facts", "requirements": ["MSH-040"], "filter": {"facts": [{"name": "urn:example:seats", "op": "ge", "value": 40}, {"name": "urn:example:colour", "op": "eq", "value": "blue"}]}, "listing": "full", "expect": {"matches": true}},
+  {"id": "one-of-two-facts", "requirements": ["MSH-040"], "filter": {"facts": [{"name": "urn:example:seats", "op": "ge", "value": 50}, {"name": "urn:example:colour", "op": "eq", "value": "blue"}]}, "listing": "full", "expect": {"matches": false}},
+  {"id": "every-member-has-to-match", "requirements": ["MSH-040"], "filter": {"kinds": ["assistance"], "languages": ["fr"]}, "listing": "full", "expect": {"matches": false}},
+  {"id": "left-out-price", "requirements": ["MSH-040"], "filter": {"max_price": {"asset_id": "fiat:EUR", "exponent": 2, "amount": "500"}}, "listing": "little", "expect": {"matches": false}},
+  {"id": "left-out-language", "requirements": ["MSH-040"], "filter": {"languages": ["de"]}, "listing": "little", "expect": {"matches": false}},
+  {"id": "left-out-place", "requirements": ["MSH-040"], "filter": {"places": ["IS"]}, "listing": "little", "expect": {"matches": false}},
+  {"id": "left-out-evidence", "requirements": ["MSH-040"], "filter": {"evidence": ["wwap.observation"]}, "listing": "little", "expect": {"matches": false}}
+ ]
+}

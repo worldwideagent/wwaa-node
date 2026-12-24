@@ -1,0 +1,20 @@
+{
+  "registry": "purposes",
+  "description": "What a working key may sign.",
+  "document": "WWAP standard documents",
+  "revision": 1,
+  "entries": [
+    {"name": "ask", "meaning": "Requests and lookups", "status": "active"},
+    {"name": "spend", "meaning": "Acceptances, closes, payments, debts, disputes, settlements, calls for work, budgets and their use, and consents that bind money, within the limits of the delegation", "status": "active"},
+    {"name": "offer", "meaning": "Manifests, quotes, orders, terms and consents to deliver", "status": "active"},
+    {"name": "serve", "meaning": "Answers, operation states and events", "status": "active"},
+    {"name": "record-payment", "meaning": "Receipts, holds and other statements about money that the issuer keeps", "status": "active"},
+    {"name": "decide", "meaning": "Decisions of an arbiter, a clearing decider or a funding decider, entries, lists, draws and results of a call for work, and policies for choosing by evidence", "status": "active"},
+    {"name": "observe", "meaning": "Observations, attestations, presentations and assisted actions", "status": "active"},
+    {"name": "holder key", "meaning": "Not a delegation. The space keeps it out of every delegation. The key named in the allowance signs", "status": "active"},
+    {"name": "recover", "meaning": "Questions for everything that is open. The delegation lasts at most 30 days", "status": "active"},
+    {"name": "write-book", "meaning": "Checkpoints and turns of a book by its writer", "status": "active"},
+    {"name": "cosign", "meaning": "Statements of a member of a book about checkpoints, turns and new terms, and of a witness about money from outside", "status": "active"},
+    {"name": "mesh", "meaning": "Node records, statements about copies, and signed answers of a node", "status": "active"}
+  ]
+}

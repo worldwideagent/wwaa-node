@@ -1,0 +1,13 @@
+{
+  "registry": "relations",
+  "description": "Known ties between an issuer and the subject of an observation.",
+  "document": "WWAP standard documents",
+  "revision": 1,
+  "entries": [
+    {"name": "none-known", "meaning": "The issuer knows of no tie", "status": "active"},
+    {"name": "same-owner", "meaning": "Owned or controlled by the same party", "status": "active"},
+    {"name": "paid-by-subject", "meaning": "The subject paid the issuer", "status": "active"},
+    {"name": "trades-with-subject", "meaning": "They trade with each other in other work", "status": "active"},
+    {"name": "related-person", "meaning": "Family or a close personal tie", "status": "active"}
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "registry": "events",
+  "description": "Events that release or return a slice of an order.",
+  "document": "WWAP standard documents",
+  "revision": 1,
+  "entries": [
+    {"name": "delivered", "meaning": "The goods or result arrived as described", "status": "active"},
+    {"name": "dispatched", "meaning": "The goods left the maker", "status": "active"},
+    {"name": "installed", "meaning": "The work was fitted and tested", "status": "active"},
+    {"name": "used", "meaning": "The design or method was used in the delivered work", "status": "active"},
+    {"name": "approved", "meaning": "The named person approved the result", "status": "active"},
+    {"name": "damaged", "meaning": "The item or the place came back with the damage that the evidence shows. For a deposit", "status": "active"}
+  ]
+}

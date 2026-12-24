@@ -1,0 +1,14 @@
+{
+  "registry": "bindings",
+  "description": "Ways to carry records.",
+  "document": "WWAP-CORE",
+  "revision": 1,
+  "entries": [
+    {"name": "https", "reference": "core.md 9.1", "status": "active"},
+    {"name": "frame-websocket", "reference": "core.md 9.2. Path /_wwap, subprotocol wwap.v5.3 or wwap.v5.6.2. The names are not registered with IANA", "status": "active"},
+    {"name": "frame-stream", "reference": "core.md 9.2. TCP port 9754 unless the locator names another", "status": "active"},
+    {"name": "https-quic", "reference": "mesh.md 11. The paths of https over HTTP/3", "status": "active"},
+    {"name": "mailbox", "reference": "mesh.md 9. The address is the identity name of the mailbox", "status": "active"},
+    {"name": "bpv7", "reference": "mesh.md 9. An endpoint of the Bundle Protocol, RFC 9171", "status": "active"}
+  ]
+}

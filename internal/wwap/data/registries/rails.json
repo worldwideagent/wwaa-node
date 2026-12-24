@@ -1,0 +1,12 @@
+{
+  "registry": "rails",
+  "description": "Ways to pay. A rail document states who keeps the payment record, when a payment is final and how a caller closes an unanswered charge. A free balance never expires because nobody used it, and it shrinks without a purchase only by a stated fee.",
+  "document": "WWAP-CORE",
+  "revision": 1,
+  "entries": [
+    {"name": "none", "meaning": "The service is free. The price is zero", "record_keeper": "provider", "status": "active"},
+    {"name": "prepaid", "meaning": "A balance that the caller holds with the provider. The manifest of the provider has a service with the service_id account. Its description states how money comes in, how its owner takes out the free part, how long this takes at most, every fee, and what happens to the balance when the owner has lost its keys", "record_keeper": "provider", "status": "active"},
+    {"name": "clearing", "meaning": "A record keeper that both parties accepted keeps the balance of the caller. See core.md WIR-041. The manifest of the record keeper has a service with the service_id account, as for prepaid", "record_keeper": "another party", "status": "active"},
+    {"name": "test-credit", "meaning": "Units without value for tests and examples", "record_keeper": "provider", "status": "active"}
+  ]
+}

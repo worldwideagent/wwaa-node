@@ -1,0 +1,960 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:wwap:schema:trade:1",
+  "title": "WWAP Trade records, version 1",
+  "description": "Structure only. trade.md states the rules that a schema cannot express.",
+  "$defs": {
+    "delta": {"type": "string", "pattern": "^(0|-?[1-9][0-9]{0,37})$"},
+    "uri": {"type": "string", "pattern": "^[a-z][a-z0-9+.-]*:[!-~]{1,250}$"},
+    "digests": {"type": "array", "items": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"}, "minItems": 0, "maxItems": 1024, "uniqueItems": true},
+    "slice": {
+      "type": "object",
+      "properties": {
+        "slice_id": {"$ref": "urn:wwap:schema:core:1#/$defs/identifier"},
+        "payee": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "role": {"$ref": "urn:wwap:schema:core:1#/$defs/name"},
+        "amount": {"$ref": "urn:wwap:schema:core:1#/$defs/counter"},
+        "event": {"$ref": "urn:wwap:schema:core:1#/$defs/name"},
+        "event_by": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "deadline": {"$ref": "urn:wwap:schema:core:1#/$defs/instant"},
+        "if_silent": {"enum": ["release", "return"]},
+        "depends_on": {"type": "array", "items": {"$ref": "urn:wwap:schema:core:1#/$defs/identifier"}, "minItems": 0, "maxItems": 63, "uniqueItems": true}
+      },
+      "required": ["slice_id", "payee", "role", "amount", "event", "event_by", "deadline", "if_silent", "depends_on"],
+      "additionalProperties": false
+    },
+    "position": {
+      "type": "object",
+      "properties": {
+        "party": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "changes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "asset_id": {"$ref": "urn:wwap:schema:core:1#/$defs/asset_id"},
+              "exponent": {"type": "integer", "minimum": 0, "maximum": 30},
+              "delta": {"$ref": "#/$defs/delta"}
+            },
+            "required": ["asset_id", "exponent", "delta"],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 64
+        }
+      },
+      "required": ["party", "changes"],
+      "additionalProperties": false
+    },
+    "wwap.module": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "wwap.module"},
+        "version": {"const": 1},
+        "module_id": {"$ref": "urn:wwap:schema:core:1#/$defs/identifier"},
+        "issuer": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "edition": {"$ref": "urn:wwap:schema:core:1#/$defs/counter"},
+        "previous": {"anyOf": [{"$ref": "urn:wwap:schema:core:1#/$defs/digest"}, {"type": "null"}]},
+        "title": {"type": "string", "minLength": 1, "maxLength": 300},
+        "summary": {"type": "string", "minLength": 1, "maxLength": 4000},
+        "parts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {"type": "string", "minLength": 1, "maxLength": 200},
+              "kind": {"enum": ["text", "claim", "data", "method", "test"]},
+              "content": {"$ref": "urn:wwap:schema:core:1#/$defs/content"}
+            },
+            "required": ["name", "kind", "content"],
+            "additionalProperties": false
+          },
+          "minItems": 1,
+          "maxItems": 1024
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "digest": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+              "title": {"type": "string", "minLength": 1, "maxLength": 300},
+              "role": {"$ref": "urn:wwap:schema:core:1#/$defs/name"}
+            },
+            "required": ["digest", "title", "role"],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 1024
+        },
+        "limits": {"type": "array", "items": {"type": "string", "minLength": 1, "maxLength": 1000}, "minItems": 0, "maxItems": 64},
+        "review_by": {"anyOf": [{"$ref": "urn:wwap:schema:core:1#/$defs/instant"}, {"type": "null"}]},
+        "issued_at": {"$ref": "urn:wwap:schema:core:1#/$defs/instant"},
+        "signatures": {"$ref": "urn:wwap:schema:core:1#/$defs/signatures"},
+        "extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/extensions"},
+        "critical_extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/critical_extensions"}
+      },
+      "required": [
+        "type",
+        "version",
+        "module_id",
+        "issuer",
+        "edition",
+        "previous",
+        "title",
+        "summary",
+        "parts",
+        "sources",
+        "limits",
+        "review_by",
+        "issued_at",
+        "signatures"
+      ],
+      "additionalProperties": false
+    },
+    "wwap.notice": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "wwap.notice"},
+        "version": {"const": 1},
+        "issuer": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "subject": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "kind": {"enum": ["corrected", "withdrawn", "reinstated", "disputed", "confirmed"]},
+        "replacement": {"anyOf": [{"$ref": "urn:wwap:schema:core:1#/$defs/digest"}, {"type": "null"}]},
+        "applies_from": {"anyOf": [{"$ref": "urn:wwap:schema:core:1#/$defs/instant"}, {"type": "null"}]},
+        "reason": {"type": "string", "minLength": 1, "maxLength": 2000},
+        "issued_at": {"$ref": "urn:wwap:schema:core:1#/$defs/instant"},
+        "signatures": {"$ref": "urn:wwap:schema:core:1#/$defs/signatures"},
+        "extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/extensions"},
+        "critical_extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/critical_extensions"}
+      },
+      "required": ["type", "version", "issuer", "subject", "kind", "replacement", "applies_from", "reason", "issued_at", "signatures"],
+      "additionalProperties": false
+    },
+    "wwap.order": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "wwap.order"},
+        "version": {"const": 1},
+        "order_id": {"$ref": "urn:wwap:schema:core:1#/$defs/identifier"},
+        "issuer": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "caller": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "price": {"$ref": "urn:wwap:schema:core:1#/$defs/money"},
+        "rail": {"$ref": "urn:wwap:schema:core:1#/$defs/name"},
+        "record_keeper": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "goods": {"$ref": "urn:wwap:schema:core:1#/$defs/content"},
+        "slices": {"type": "array", "items": {"$ref": "#/$defs/slice"}, "minItems": 1, "maxItems": 64},
+        "confirm_by": {"$ref": "urn:wwap:schema:core:1#/$defs/instant"},
+        "object_within_seconds": {"type": "integer", "minimum": 0, "maximum": 31622400},
+        "arbiter": {"anyOf": [{"$ref": "urn:wwap:schema:core:1#/$defs/digest"}, {"type": "null"}]},
+        "decide_within_seconds": {"type": "integer", "minimum": 1, "maximum": 31536000},
+        "if_undecided": {"enum": ["payee", "caller"]},
+        "issued_at": {"$ref": "urn:wwap:schema:core:1#/$defs/instant"},
+        "expires_at": {"$ref": "urn:wwap:schema:core:1#/$defs/instant"},
+        "signatures": {"$ref": "urn:wwap:schema:core:1#/$defs/signatures"},
+        "extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/extensions"},
+        "critical_extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/critical_extensions"}
+      },
+      "required": [
+        "type",
+        "version",
+        "order_id",
+        "issuer",
+        "caller",
+        "price",
+        "rail",
+        "record_keeper",
+        "goods",
+        "slices",
+        "confirm_by",
+        "object_within_seconds",
+        "arbiter",
+        "decide_within_seconds",
+        "if_undecided",
+        "issued_at",
+        "expires_at",
+        "signatures"
+      ],
+      "additionalProperties": false
+    },
+    "wwap.order-consent": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "wwap.order-consent"},
+        "version": {"const": 1},
+        "order_digest": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "issuer": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "slice_ids": {"type": "array", "items": {"$ref": "urn:wwap:schema:core:1#/$defs/identifier"}, "minItems": 0, "maxItems": 64, "uniqueItems": true},
+        "events": {"type": "array", "items": {"$ref": "urn:wwap:schema:core:1#/$defs/identifier"}, "minItems": 0, "maxItems": 64, "uniqueItems": true},
+        "issued_at": {"$ref": "urn:wwap:schema:core:1#/$defs/instant"},
+        "signatures": {"$ref": "urn:wwap:schema:core:1#/$defs/signatures"},
+        "extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/extensions"},
+        "critical_extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/critical_extensions"}
+      },
+      "required": ["type", "version", "order_digest", "issuer", "slice_ids", "events", "issued_at", "signatures"],
+      "additionalProperties": false
+    },
+    "wwap.hold": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "wwap.hold"},
+        "version": {"const": 1},
+        "hold_id": {"$ref": "urn:wwap:schema:core:1#/$defs/identifier"},
+        "issuer": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "caller": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "subject": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "acceptance_digest": {"anyOf": [{"$ref": "urn:wwap:schema:core:1#/$defs/digest"}, {"type": "null"}]},
+        "revision": {"$ref": "urn:wwap:schema:core:1#/$defs/counter"},
+        "state": {"enum": ["reserved", "confirmed", "lapsed", "closed", "finished"]},
+        "slices": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "slice_id": {"$ref": "urn:wwap:schema:core:1#/$defs/identifier"},
+              "state": {"enum": ["waiting", "stated", "stopped", "final"]},
+              "result": {"enum": ["met", "not-met", null]},
+              "until": {"anyOf": [{"$ref": "urn:wwap:schema:core:1#/$defs/instant"}, {"type": "null"}]},
+              "held": {"$ref": "urn:wwap:schema:core:1#/$defs/counter"},
+              "released": {"$ref": "urn:wwap:schema:core:1#/$defs/counter"},
+              "returned": {"$ref": "urn:wwap:schema:core:1#/$defs/counter"}
+            },
+            "required": ["slice_id", "state", "result", "until", "held", "released", "returned"],
+            "additionalProperties": false
+          },
+          "minItems": 1,
+          "maxItems": 64
+        },
+        "recorded_at": {"$ref": "urn:wwap:schema:core:1#/$defs/instant"},
+        "signatures": {"$ref": "urn:wwap:schema:core:1#/$defs/signatures"},
+        "extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/extensions"},
+        "critical_extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/critical_extensions"}
+      },
+      "required": ["type", "version", "hold_id", "issuer", "caller", "subject", "acceptance_digest", "revision", "state", "slices", "recorded_at", "signatures"],
+      "additionalProperties": false
+    },
+    "wwap.event": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "wwap.event"},
+        "version": {"const": 1},
+        "event_id": {"$ref": "urn:wwap:schema:core:1#/$defs/identifier"},
+        "issuer": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "order_digest": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "slice_id": {"$ref": "urn:wwap:schema:core:1#/$defs/identifier"},
+        "event": {"$ref": "urn:wwap:schema:core:1#/$defs/name"},
+        "result": {"enum": ["met", "not-met"]},
+        "evidence": {"$ref": "#/$defs/digests"},
+        "recorded_at": {"$ref": "urn:wwap:schema:core:1#/$defs/instant"},
+        "signatures": {"$ref": "urn:wwap:schema:core:1#/$defs/signatures"},
+        "extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/extensions"},
+        "critical_extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/critical_extensions"}
+      },
+      "required": ["type", "version", "event_id", "issuer", "order_digest", "slice_id", "event", "result", "evidence", "recorded_at", "signatures"],
+      "additionalProperties": false
+    },
+    "wwap.dispute": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "wwap.dispute"},
+        "version": {"const": 1},
+        "dispute_id": {"$ref": "urn:wwap:schema:core:1#/$defs/identifier"},
+        "issuer": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "order_digest": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "slice_ids": {"type": "array", "items": {"$ref": "urn:wwap:schema:core:1#/$defs/identifier"}, "minItems": 1, "maxItems": 64, "uniqueItems": true},
+        "claim": {"type": "string", "minLength": 1, "maxLength": 4000},
+        "evidence": {"$ref": "#/$defs/digests"},
+        "issued_at": {"$ref": "urn:wwap:schema:core:1#/$defs/instant"},
+        "signatures": {"$ref": "urn:wwap:schema:core:1#/$defs/signatures"},
+        "extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/extensions"},
+        "critical_extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/critical_extensions"}
+      },
+      "required": ["type", "version", "dispute_id", "issuer", "order_digest", "slice_ids", "claim", "evidence", "issued_at", "signatures"],
+      "additionalProperties": false
+    },
+    "wwap.decision": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "wwap.decision"},
+        "version": {"const": 1},
+        "dispute_id": {"$ref": "urn:wwap:schema:core:1#/$defs/identifier"},
+        "issuer": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "order_digest": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "awards": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "slice_id": {"$ref": "urn:wwap:schema:core:1#/$defs/identifier"},
+              "to_payee": {"$ref": "urn:wwap:schema:core:1#/$defs/counter"},
+              "to_caller": {"$ref": "urn:wwap:schema:core:1#/$defs/counter"},
+              "met": {"type": "boolean"}
+            },
+            "required": ["slice_id", "to_payee", "to_caller", "met"],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 64
+        },
+        "owed": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "from": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+              "to": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+              "amount": {"$ref": "urn:wwap:schema:core:1#/$defs/counter"}
+            },
+            "required": ["from", "to", "amount"],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 64
+        },
+        "reason": {"type": "string", "minLength": 1, "maxLength": 4000},
+        "issued_at": {"$ref": "urn:wwap:schema:core:1#/$defs/instant"},
+        "signatures": {"$ref": "urn:wwap:schema:core:1#/$defs/signatures"},
+        "extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/extensions"},
+        "critical_extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/critical_extensions"}
+      },
+      "required": ["type", "version", "dispute_id", "issuer", "order_digest", "awards", "owed", "reason", "issued_at", "signatures"],
+      "additionalProperties": false
+    },
+    "wwap.obligation": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "wwap.obligation"},
+        "version": {"const": 1},
+        "obligation_id": {"$ref": "urn:wwap:schema:core:1#/$defs/identifier"},
+        "debtor": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "creditor": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "amount": {"$ref": "urn:wwap:schema:core:1#/$defs/money"},
+        "matures_at": {"$ref": "urn:wwap:schema:core:1#/$defs/instant"},
+        "source": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "issued_at": {"$ref": "urn:wwap:schema:core:1#/$defs/instant"},
+        "signatures": {"$ref": "urn:wwap:schema:core:1#/$defs/signatures"},
+        "extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/extensions"},
+        "critical_extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/critical_extensions"}
+      },
+      "required": ["type", "version", "obligation_id", "debtor", "creditor", "amount", "matures_at", "source", "issued_at", "signatures"],
+      "additionalProperties": false
+    },
+    "wwap.clearing-proposal": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "wwap.clearing-proposal"},
+        "version": {"const": 1},
+        "proposal_id": {"$ref": "urn:wwap:schema:core:1#/$defs/identifier"},
+        "issuer": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "decider": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "entries": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "obligation_digest": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+              "debtor": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+              "creditor": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+              "asset_id": {"$ref": "urn:wwap:schema:core:1#/$defs/asset_id"},
+              "exponent": {"type": "integer", "minimum": 0, "maximum": 30},
+              "open": {"$ref": "urn:wwap:schema:core:1#/$defs/counter"},
+              "reduce": {"$ref": "urn:wwap:schema:core:1#/$defs/counter"}
+            },
+            "required": ["obligation_digest", "debtor", "creditor", "asset_id", "exponent", "open", "reduce"],
+            "additionalProperties": false
+          },
+          "minItems": 1,
+          "maxItems": 4096
+        },
+        "positions": {"type": "array", "items": {"$ref": "#/$defs/position"}, "minItems": 2, "maxItems": 1024},
+        "decide_by": {"$ref": "urn:wwap:schema:core:1#/$defs/instant"},
+        "issued_at": {"$ref": "urn:wwap:schema:core:1#/$defs/instant"},
+        "signatures": {"$ref": "urn:wwap:schema:core:1#/$defs/signatures"},
+        "extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/extensions"},
+        "critical_extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/critical_extensions"}
+      },
+      "required": ["type", "version", "proposal_id", "issuer", "decider", "entries", "positions", "decide_by", "issued_at", "signatures"],
+      "additionalProperties": false
+    },
+    "wwap.clearing-consent": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "wwap.clearing-consent"},
+        "version": {"const": 1},
+        "proposal_digest": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "issuer": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "position": {"$ref": "#/$defs/position"},
+        "issued_at": {"$ref": "urn:wwap:schema:core:1#/$defs/instant"},
+        "signatures": {"$ref": "urn:wwap:schema:core:1#/$defs/signatures"},
+        "extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/extensions"},
+        "critical_extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/critical_extensions"}
+      },
+      "required": ["type", "version", "proposal_digest", "issuer", "position", "issued_at", "signatures"],
+      "additionalProperties": false
+    },
+    "wwap.clearing-decision": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "wwap.clearing-decision"},
+        "version": {"const": 1},
+        "proposal_digest": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "issuer": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "result": {"enum": ["committed", "abandoned"]},
+        "recorded_at": {"$ref": "urn:wwap:schema:core:1#/$defs/instant"},
+        "signatures": {"$ref": "urn:wwap:schema:core:1#/$defs/signatures"},
+        "extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/extensions"},
+        "critical_extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/critical_extensions"}
+      },
+      "required": ["type", "version", "proposal_digest", "issuer", "result", "recorded_at", "signatures"],
+      "additionalProperties": false
+    },
+    "wwap.allowance": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "wwap.allowance"},
+        "version": {"const": 1},
+        "allowance_id": {"$ref": "urn:wwap:schema:core:1#/$defs/identifier"},
+        "issuer": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "holder": {"$ref": "urn:wwap:schema:core:1#/$defs/key"},
+        "owner": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "payee": {"anyOf": [{"$ref": "urn:wwap:schema:core:1#/$defs/digest"}, {"type": "null"}]},
+        "ceiling": {"$ref": "urn:wwap:schema:core:1#/$defs/money"},
+        "not_before": {"$ref": "urn:wwap:schema:core:1#/$defs/instant"},
+        "expires_at": {"$ref": "urn:wwap:schema:core:1#/$defs/instant"},
+        "present_by": {"$ref": "urn:wwap:schema:core:1#/$defs/instant"},
+        "overflow": {"enum": ["share", "first"]},
+        "issued_at": {"$ref": "urn:wwap:schema:core:1#/$defs/instant"},
+        "signatures": {"$ref": "urn:wwap:schema:core:1#/$defs/signatures"},
+        "extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/extensions"},
+        "critical_extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/critical_extensions"}
+      },
+      "required": [
+        "type",
+        "version",
+        "allowance_id",
+        "issuer",
+        "holder",
+        "owner",
+        "payee",
+        "ceiling",
+        "not_before",
+        "expires_at",
+        "present_by",
+        "overflow",
+        "issued_at",
+        "signatures"
+      ],
+      "additionalProperties": false
+    },
+    "wwap.offline-payment": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "wwap.offline-payment"},
+        "version": {"const": 1},
+        "payment_id": {"$ref": "urn:wwap:schema:core:1#/$defs/identifier"},
+        "allowance_digest": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "payee": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "amount": {"$ref": "urn:wwap:schema:core:1#/$defs/money"},
+        "sequence": {"$ref": "urn:wwap:schema:core:1#/$defs/counter"},
+        "previous": {"anyOf": [{"$ref": "urn:wwap:schema:core:1#/$defs/digest"}, {"type": "null"}]},
+        "pays": {"anyOf": [{"$ref": "urn:wwap:schema:core:1#/$defs/digest"}, {"type": "null"}]},
+        "issued_at": {"$ref": "urn:wwap:schema:core:1#/$defs/instant"},
+        "signatures": {"$ref": "urn:wwap:schema:core:1#/$defs/signatures"},
+        "extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/extensions"},
+        "critical_extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/critical_extensions"}
+      },
+      "required": ["type", "version", "payment_id", "allowance_digest", "payee", "amount", "sequence", "previous", "pays", "issued_at", "signatures"],
+      "additionalProperties": false
+    },
+    "wwap.observation": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "wwap.observation"},
+        "version": {"const": 1},
+        "observation_id": {"$ref": "urn:wwap:schema:core:1#/$defs/identifier"},
+        "issuer": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "subject": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "acceptance_digest": {"anyOf": [{"$ref": "urn:wwap:schema:core:1#/$defs/digest"}, {"type": "null"}]},
+        "order_digest": {"anyOf": [{"$ref": "urn:wwap:schema:core:1#/$defs/digest"}, {"type": "null"}]},
+        "criterion": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "result": {"enum": ["pass", "fail", "unresolved"]},
+        "relations": {"$ref": "urn:wwap:schema:core:1#/$defs/names"},
+        "evidence": {"$ref": "#/$defs/digests"},
+        "issued_at": {"$ref": "urn:wwap:schema:core:1#/$defs/instant"},
+        "signatures": {"$ref": "urn:wwap:schema:core:1#/$defs/signatures"},
+        "extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/extensions"},
+        "critical_extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/critical_extensions"}
+      },
+      "required": [
+        "type",
+        "version",
+        "observation_id",
+        "issuer",
+        "subject",
+        "acceptance_digest",
+        "order_digest",
+        "criterion",
+        "result",
+        "relations",
+        "evidence",
+        "issued_at",
+        "signatures"
+      ],
+      "additionalProperties": false
+    },
+    "wwap.trial": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "wwap.trial"},
+        "version": {"const": 1},
+        "trial_id": {"$ref": "urn:wwap:schema:core:1#/$defs/identifier"},
+        "order_digest": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "worker": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "caller": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "underwriter": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "evaluator": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "max_loss": {"$ref": "urn:wwap:schema:core:1#/$defs/money"},
+        "criterion": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "worker_pay_on_fail": {"$ref": "urn:wwap:schema:core:1#/$defs/money"},
+        "worker_owes_on_fail": {"$ref": "urn:wwap:schema:core:1#/$defs/money"},
+        "issued_at": {"$ref": "urn:wwap:schema:core:1#/$defs/instant"},
+        "expires_at": {"$ref": "urn:wwap:schema:core:1#/$defs/instant"},
+        "signatures": {"$ref": "urn:wwap:schema:core:1#/$defs/signatures"},
+        "extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/extensions"},
+        "critical_extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/critical_extensions"}
+      },
+      "required": [
+        "type",
+        "version",
+        "trial_id",
+        "order_digest",
+        "worker",
+        "caller",
+        "underwriter",
+        "evaluator",
+        "max_loss",
+        "criterion",
+        "worker_pay_on_fail",
+        "worker_owes_on_fail",
+        "issued_at",
+        "expires_at",
+        "signatures"
+      ],
+      "additionalProperties": false
+    },
+    "wwap.funding-round": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "wwap.funding-round"},
+        "version": {"const": 1},
+        "round_id": {"$ref": "urn:wwap:schema:core:1#/$defs/identifier"},
+        "issuer": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "purpose": {"$ref": "urn:wwap:schema:core:1#/$defs/content"},
+        "count_asset": {"$ref": "urn:wwap:schema:core:1#/$defs/asset"},
+        "rates": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "asset_id": {"$ref": "urn:wwap:schema:core:1#/$defs/asset_id"},
+              "exponent": {"type": "integer", "minimum": 0, "maximum": 30},
+              "numerator": {"$ref": "urn:wwap:schema:core:1#/$defs/counter"},
+              "denominator": {"$ref": "urn:wwap:schema:core:1#/$defs/counter"}
+            },
+            "required": ["asset_id", "exponent", "numerator", "denominator"],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 64
+        },
+        "minimum": {"$ref": "urn:wwap:schema:core:1#/$defs/counter"},
+        "closes_at": {"$ref": "urn:wwap:schema:core:1#/$defs/instant"},
+        "decide_by": {"$ref": "urn:wwap:schema:core:1#/$defs/instant"},
+        "give_up_at": {"$ref": "urn:wwap:schema:core:1#/$defs/instant"},
+        "decider": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "record_keepers": {"type": "array", "items": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"}, "minItems": 1, "maxItems": 64, "uniqueItems": true},
+        "issued_at": {"$ref": "urn:wwap:schema:core:1#/$defs/instant"},
+        "signatures": {"$ref": "urn:wwap:schema:core:1#/$defs/signatures"},
+        "extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/extensions"},
+        "critical_extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/critical_extensions"}
+      },
+      "required": [
+        "type",
+        "version",
+        "round_id",
+        "issuer",
+        "purpose",
+        "count_asset",
+        "rates",
+        "minimum",
+        "closes_at",
+        "decide_by",
+        "give_up_at",
+        "decider",
+        "record_keepers",
+        "issued_at",
+        "signatures"
+      ],
+      "additionalProperties": false
+    },
+    "wwap.pledge": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "wwap.pledge"},
+        "version": {"const": 1},
+        "pledge_id": {"$ref": "urn:wwap:schema:core:1#/$defs/identifier"},
+        "round_digest": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "issuer": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "amount": {"$ref": "urn:wwap:schema:core:1#/$defs/money"},
+        "counted": {"$ref": "urn:wwap:schema:core:1#/$defs/counter"},
+        "hold_digest": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "issued_at": {"$ref": "urn:wwap:schema:core:1#/$defs/instant"},
+        "signatures": {"$ref": "urn:wwap:schema:core:1#/$defs/signatures"},
+        "extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/extensions"},
+        "critical_extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/critical_extensions"}
+      },
+      "required": ["type", "version", "pledge_id", "round_digest", "issuer", "amount", "counted", "hold_digest", "issued_at", "signatures"],
+      "additionalProperties": false
+    },
+    "wwap.funding-result": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "wwap.funding-result"},
+        "version": {"const": 1},
+        "round_digest": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "issuer": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "result": {"enum": ["met", "not-met"]},
+        "counted_total": {"$ref": "urn:wwap:schema:core:1#/$defs/counter"},
+        "pledges": {"$ref": "#/$defs/digests"},
+        "recorded_at": {"$ref": "urn:wwap:schema:core:1#/$defs/instant"},
+        "signatures": {"$ref": "urn:wwap:schema:core:1#/$defs/signatures"},
+        "extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/extensions"},
+        "critical_extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/critical_extensions"}
+      },
+      "required": ["type", "version", "round_digest", "issuer", "result", "counted_total", "pledges", "recorded_at", "signatures"],
+      "additionalProperties": false
+    },
+    "wwap.assisted-action": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "wwap.assisted-action"},
+        "version": {"const": 1},
+        "action_id": {"$ref": "urn:wwap:schema:core:1#/$defs/identifier"},
+        "recorder": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "case_reference": {"$ref": "urn:wwap:schema:core:1#/$defs/identifier"},
+        "action": {"enum": ["request", "choose", "decline", "acknowledge", "complain"]},
+        "statement": {"type": "string", "minLength": 1, "maxLength": 8000},
+        "language": {"type": "string", "minLength": 1, "maxLength": 35},
+        "channel": {"anyOf": [{"enum": ["visit", "phone", "paper", "video", "message"]}, {"$ref": "#/$defs/uri"}]},
+        "read_back": {"type": "boolean"},
+        "second_observer": {"anyOf": [{"$ref": "urn:wwap:schema:core:1#/$defs/digest"}, {"type": "null"}]},
+        "follow_up_by": {"$ref": "urn:wwap:schema:core:1#/$defs/instant"},
+        "objection_contact": {"type": "string", "minLength": 1, "maxLength": 300},
+        "recorded_at": {"$ref": "urn:wwap:schema:core:1#/$defs/instant"},
+        "signatures": {"$ref": "urn:wwap:schema:core:1#/$defs/signatures"},
+        "extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/extensions"},
+        "critical_extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/critical_extensions"}
+      },
+      "required": [
+        "type",
+        "version",
+        "action_id",
+        "recorder",
+        "case_reference",
+        "action",
+        "statement",
+        "language",
+        "channel",
+        "read_back",
+        "second_observer",
+        "follow_up_by",
+        "objection_contact",
+        "recorded_at",
+        "signatures"
+      ],
+      "additionalProperties": false
+    },
+    "wwap.obligation-change": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "wwap.obligation-change"},
+        "version": {"const": 1},
+        "obligation_digest": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "issuer": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "sequence": {"$ref": "urn:wwap:schema:core:1#/$defs/counter"},
+        "previous": {"anyOf": [{"$ref": "urn:wwap:schema:core:1#/$defs/digest"}, {"type": "null"}]},
+        "kind": {"enum": ["paid", "released", "written-off", "expired"]},
+        "amount": {"$ref": "urn:wwap:schema:core:1#/$defs/counter"},
+        "open": {"$ref": "urn:wwap:schema:core:1#/$defs/counter"},
+        "evidence": {"$ref": "#/$defs/digests"},
+        "recorded_at": {"$ref": "urn:wwap:schema:core:1#/$defs/instant"},
+        "signatures": {"$ref": "urn:wwap:schema:core:1#/$defs/signatures"},
+        "extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/extensions"},
+        "critical_extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/critical_extensions"}
+      },
+      "required": ["type", "version", "obligation_digest", "issuer", "sequence", "previous", "kind", "amount", "open", "evidence", "recorded_at", "signatures"],
+      "additionalProperties": false
+    },
+    "wwap.clearing-release": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "wwap.clearing-release"},
+        "version": {"const": 1},
+        "proposal_digest": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "issuer": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "number": {"$ref": "urn:wwap:schema:core:1#/$defs/counter"},
+        "answer": {"enum": ["agree", "refuse"]},
+        "recorded_at": {"$ref": "urn:wwap:schema:core:1#/$defs/instant"},
+        "signatures": {"$ref": "urn:wwap:schema:core:1#/$defs/signatures"},
+        "extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/extensions"},
+        "critical_extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/critical_extensions"}
+      },
+      "required": ["type", "version", "proposal_digest", "issuer", "number", "answer", "recorded_at", "signatures"],
+      "additionalProperties": false
+    },
+    "wwap.payment-presented": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "wwap.payment-presented"},
+        "version": {"const": 1},
+        "payment_digest": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "issuer": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "presented_at": {"$ref": "urn:wwap:schema:core:1#/$defs/instant"},
+        "present_by": {"$ref": "urn:wwap:schema:core:1#/$defs/instant"},
+        "total": {"anyOf": [{"$ref": "urn:wwap:schema:core:1#/$defs/counter"}, {"type": "null"}]},
+        "paid": {"anyOf": [{"$ref": "urn:wwap:schema:core:1#/$defs/counter"}, {"type": "null"}]},
+        "signatures": {"$ref": "urn:wwap:schema:core:1#/$defs/signatures"},
+        "extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/extensions"},
+        "critical_extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/critical_extensions"}
+      },
+      "required": ["type", "version", "payment_digest", "issuer", "presented_at", "present_by", "total", "paid", "signatures"],
+      "additionalProperties": false
+    },
+    "wwap.attestation": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "wwap.attestation"},
+        "version": {"const": 1},
+        "attestation_id": {"$ref": "urn:wwap:schema:core:1#/$defs/identifier"},
+        "issuer": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "subject": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "criterion": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "period_start": {"$ref": "urn:wwap:schema:core:1#/$defs/instant"},
+        "period_end": {"$ref": "urn:wwap:schema:core:1#/$defs/instant"},
+        "claims": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {"type": "string", "minLength": 1, "maxLength": 200},
+              "unit": {"anyOf": [{"enum": ["job", "person", "hour", "item"]}, {"$ref": "urn:wwap:schema:core:1#/$defs/asset_id"}, {"$ref": "#/$defs/uri"}]},
+              "exponent": {"anyOf": [{"type": "integer", "minimum": 0, "maximum": 30}, {"type": "null"}]},
+              "count": {"$ref": "urn:wwap:schema:core:1#/$defs/counter"},
+              "out_of": {"anyOf": [{"$ref": "urn:wwap:schema:core:1#/$defs/counter"}, {"type": "null"}]}
+            },
+            "required": ["name", "unit", "exponent", "count", "out_of"],
+            "additionalProperties": false
+          },
+          "minItems": 1,
+          "maxItems": 64
+        },
+        "unresolved": {"$ref": "urn:wwap:schema:core:1#/$defs/counter"},
+        "population": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "issued_at": {"$ref": "urn:wwap:schema:core:1#/$defs/instant"},
+        "expires_at": {"anyOf": [{"$ref": "urn:wwap:schema:core:1#/$defs/instant"}, {"type": "null"}]},
+        "signatures": {"$ref": "urn:wwap:schema:core:1#/$defs/signatures"},
+        "extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/extensions"},
+        "critical_extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/critical_extensions"}
+      },
+      "required": [
+        "type",
+        "version",
+        "attestation_id",
+        "issuer",
+        "subject",
+        "criterion",
+        "period_start",
+        "period_end",
+        "claims",
+        "unresolved",
+        "population",
+        "issued_at",
+        "expires_at",
+        "signatures"
+      ],
+      "additionalProperties": false
+    },
+    "wwap.presentation": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "wwap.presentation"},
+        "version": {"const": 1},
+        "issuer": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "audience": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "nonce": {"$ref": "urn:wwap:schema:core:1#/$defs/identifier"},
+        "records": {"$ref": "#/$defs/digests"},
+        "issued_at": {"$ref": "urn:wwap:schema:core:1#/$defs/instant"},
+        "expires_at": {"$ref": "urn:wwap:schema:core:1#/$defs/instant"},
+        "signatures": {"$ref": "urn:wwap:schema:core:1#/$defs/signatures"},
+        "extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/extensions"},
+        "critical_extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/critical_extensions"}
+      },
+      "required": ["type", "version", "issuer", "audience", "nonce", "records", "issued_at", "expires_at", "signatures"],
+      "additionalProperties": false
+    },
+    "wwap.settlement": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "wwap.settlement"},
+        "version": {"const": 1},
+        "settlement_id": {"$ref": "urn:wwap:schema:core:1#/$defs/identifier"},
+        "issuer": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "order_digest": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "slice_id": {"$ref": "urn:wwap:schema:core:1#/$defs/identifier"},
+        "to_payee": {"anyOf": [{"$ref": "urn:wwap:schema:core:1#/$defs/counter"}, {"type": "null"}]},
+        "to_caller": {"anyOf": [{"$ref": "urn:wwap:schema:core:1#/$defs/counter"}, {"type": "null"}]},
+        "deadline": {"anyOf": [{"$ref": "urn:wwap:schema:core:1#/$defs/instant"}, {"type": "null"}]},
+        "issued_at": {"$ref": "urn:wwap:schema:core:1#/$defs/instant"},
+        "expires_at": {"$ref": "urn:wwap:schema:core:1#/$defs/instant"},
+        "signatures": {"$ref": "urn:wwap:schema:core:1#/$defs/signatures"},
+        "extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/extensions"},
+        "critical_extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/critical_extensions"}
+      },
+      "required": [
+        "type",
+        "version",
+        "settlement_id",
+        "issuer",
+        "order_digest",
+        "slice_id",
+        "to_payee",
+        "to_caller",
+        "deadline",
+        "issued_at",
+        "expires_at",
+        "signatures"
+      ],
+      "additionalProperties": false
+    },
+    "wwap.work-terms": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "wwap.work-terms"},
+        "version": {"const": 1},
+        "terms_id": {"$ref": "urn:wwap:schema:core:1#/$defs/identifier"},
+        "issuer": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "module_id": {"$ref": "urn:wwap:schema:core:1#/$defs/identifier"},
+        "uses": {"type": "array", "items": {"$ref": "urn:wwap:schema:core:1#/$defs/name"}, "minItems": 1, "maxItems": 64, "uniqueItems": true},
+        "share_ppm": {"type": "integer", "minimum": 0, "maximum": 1000000},
+        "payees": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "identity": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+              "role": {"$ref": "urn:wwap:schema:core:1#/$defs/name"},
+              "weight": {"$ref": "urn:wwap:schema:core:1#/$defs/counter"}
+            },
+            "required": ["identity", "role", "weight"],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 64
+        },
+        "record_keepers": {"type": "array", "items": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"}, "minItems": 0, "maxItems": 64, "uniqueItems": true},
+        "accept_until": {"anyOf": [{"$ref": "urn:wwap:schema:core:1#/$defs/instant"}, {"type": "null"}]},
+        "issued_at": {"$ref": "urn:wwap:schema:core:1#/$defs/instant"},
+        "signatures": {"$ref": "urn:wwap:schema:core:1#/$defs/signatures"},
+        "extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/extensions"},
+        "critical_extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/critical_extensions"}
+      },
+      "required": ["type", "version", "terms_id", "issuer", "module_id", "uses", "share_ppm", "payees", "record_keepers", "accept_until", "issued_at", "signatures"],
+      "additionalProperties": false
+    },
+    "wwap.dispute-answer": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "wwap.dispute-answer"},
+        "version": {"const": 1},
+        "dispute_digest": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "issuer": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "statement": {"type": "string", "minLength": 1, "maxLength": 4000},
+        "evidence": {"$ref": "#/$defs/digests"},
+        "issued_at": {"$ref": "urn:wwap:schema:core:1#/$defs/instant"},
+        "signatures": {"$ref": "urn:wwap:schema:core:1#/$defs/signatures"},
+        "extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/extensions"},
+        "critical_extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/critical_extensions"}
+      },
+      "required": ["type", "version", "dispute_digest", "issuer", "statement", "evidence", "issued_at", "signatures"],
+      "additionalProperties": false
+    },
+    "wwap.payment": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "wwap.payment"},
+        "version": {"const": 1},
+        "payment_id": {"$ref": "urn:wwap:schema:core:1#/$defs/identifier"},
+        "issuer": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "record_keeper": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "payee": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "amount": {"$ref": "urn:wwap:schema:core:1#/$defs/money"},
+        "for": {"anyOf": [{"$ref": "urn:wwap:schema:core:1#/$defs/digest"}, {"type": "null"}]},
+        "issued_at": {"$ref": "urn:wwap:schema:core:1#/$defs/instant"},
+        "expires_at": {"$ref": "urn:wwap:schema:core:1#/$defs/instant"},
+        "signatures": {"$ref": "urn:wwap:schema:core:1#/$defs/signatures"},
+        "extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/extensions"},
+        "critical_extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/critical_extensions"}
+      },
+      "required": ["type", "version", "payment_id", "issuer", "record_keeper", "payee", "amount", "for", "issued_at", "expires_at", "signatures"],
+      "additionalProperties": false
+    },
+    "wwap.payment-result": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "wwap.payment-result"},
+        "version": {"const": 1},
+        "payment_digest": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "issuer": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "result": {"enum": ["booked", "refused"]},
+        "recorded_at": {"$ref": "urn:wwap:schema:core:1#/$defs/instant"},
+        "signatures": {"$ref": "urn:wwap:schema:core:1#/$defs/signatures"},
+        "extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/extensions"},
+        "critical_extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/critical_extensions"}
+      },
+      "required": ["type", "version", "payment_digest", "issuer", "result", "recorded_at", "signatures"],
+      "additionalProperties": false
+    }
+  },
+  "oneOf": [
+    {"$ref": "#/$defs/wwap.module"},
+    {"$ref": "#/$defs/wwap.notice"},
+    {"$ref": "#/$defs/wwap.order"},
+    {"$ref": "#/$defs/wwap.order-consent"},
+    {"$ref": "#/$defs/wwap.hold"},
+    {"$ref": "#/$defs/wwap.event"},
+    {"$ref": "#/$defs/wwap.dispute"},
+    {"$ref": "#/$defs/wwap.decision"},
+    {"$ref": "#/$defs/wwap.obligation"},
+    {"$ref": "#/$defs/wwap.clearing-proposal"},
+    {"$ref": "#/$defs/wwap.clearing-consent"},
+    {"$ref": "#/$defs/wwap.clearing-decision"},
+    {"$ref": "#/$defs/wwap.allowance"},
+    {"$ref": "#/$defs/wwap.offline-payment"},
+    {"$ref": "#/$defs/wwap.observation"},
+    {"$ref": "#/$defs/wwap.trial"},
+    {"$ref": "#/$defs/wwap.funding-round"},
+    {"$ref": "#/$defs/wwap.pledge"},
+    {"$ref": "#/$defs/wwap.funding-result"},
+    {"$ref": "#/$defs/wwap.assisted-action"},
+    {"$ref": "#/$defs/wwap.obligation-change"},
+    {"$ref": "#/$defs/wwap.clearing-release"},
+    {"$ref": "#/$defs/wwap.payment-presented"},
+    {"$ref": "#/$defs/wwap.attestation"},
+    {"$ref": "#/$defs/wwap.presentation"},
+    {"$ref": "#/$defs/wwap.settlement"},
+    {"$ref": "#/$defs/wwap.work-terms"},
+    {"$ref": "#/$defs/wwap.dispute-answer"},
+    {"$ref": "#/$defs/wwap.payment"},
+    {"$ref": "#/$defs/wwap.payment-result"}
+  ]
+}

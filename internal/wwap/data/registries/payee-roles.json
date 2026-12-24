@@ -1,0 +1,18 @@
+{
+  "registry": "payee-roles",
+  "description": "Why a payee receives a part of the price.",
+  "document": "WWAP standard documents",
+  "revision": 1,
+  "entries": [
+    {"name": "provider", "meaning": "Performs the service", "status": "active"},
+    {"name": "source", "meaning": "Made work that the answer depends on", "status": "active"},
+    {"name": "network", "meaning": "Carries or serves data under accepted terms", "status": "active"},
+    {"name": "commons", "meaning": "A fund with published rules", "status": "active"},
+    {"name": "tax", "meaning": "A tax or a fee set by law", "status": "active"},
+    {"name": "maker", "meaning": "Makes the goods", "status": "active"},
+    {"name": "carrier", "meaning": "Moves the goods", "status": "active"},
+    {"name": "designer", "meaning": "Made the design", "status": "active"},
+    {"name": "insurer", "meaning": "Covers a named loss", "status": "active"},
+    {"name": "record-keeper", "meaning": "Holds the money and decides changes of the hold", "status": "active"}
+  ]
+}

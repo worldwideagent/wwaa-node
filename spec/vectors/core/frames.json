@@ -1,0 +1,22 @@
+{
+ "document": "WWAP-CORE",
+ "document_version": 1,
+ "group": "frames",
+ "about": "Whole frames in hexadecimal.",
+ "cases": [
+  {"id": "request", "requirements": ["WIR-045"], "bytes": "57574150532100000000001c7b226e6f7465223a22e282ac222c227265636f7264223a6e756c6c7d", "expect": {"operation": 33, "response": false, "body": {"record": null, "note": "\u20ac"}}},
+  {"id": "response", "requirements": ["WIR-045"], "bytes": "57574150532100010000001c7b226e6f7465223a22e282ac222c227265636f7264223a6e756c6c7d", "expect": {"operation": 33, "response": true, "body": {"record": null, "note": "\u20ac"}}},
+  {"id": "manifest-request", "requirements": ["WIR-045"], "bytes": "5757415053200000000000027b7d", "expect": {"operation": 32, "response": false, "body": {}}},
+  {"id": "error-response", "requirements": ["WIR-045"], "bytes": "5757415053230001000000547b22636f6465223a224f5045524154494f4e5f4e4f545f464f554e44222c22737461747573223a3430342c227469746c65223a224e6f7420666f756e64222c2274797065223a2261626f75743a626c616e6b227d", "expect": {"operation": 35, "response": true, "body": {"type": "about:blank", "title": "Not found", "status": 404, "code": "OPERATION_NOT_FOUND"}}},
+  {"id": "wrong-magic", "requirements": ["WIR-045"], "bytes": "56574150532100000000001c7b226e6f7465223a22e282ac222c227265636f7264223a6e756c6c7d", "expect": {"error": "MALFORMED"}},
+  {"id": "wrong-version", "requirements": ["WIR-045"], "bytes": "57574150542100000000001c7b226e6f7465223a22e282ac222c227265636f7264223a6e756c6c7d", "expect": {"error": "MALFORMED"}},
+  {"id": "unknown-operation", "requirements": ["WIR-045"], "bytes": "5757415053c800000000001c7b226e6f7465223a22e282ac222c227265636f7264223a6e756c6c7d", "expect": {"error": "UNSUPPORTED_RECORD"}},
+  {"id": "unknown-flag", "requirements": ["WIR-045"], "bytes": "57574150532100020000001c7b226e6f7465223a22e282ac222c227265636f7264223a6e756c6c7d", "expect": {"error": "MALFORMED"}},
+  {"id": "length-too-short", "requirements": ["WIR-045"], "bytes": "57574150532100000000001b7b226e6f7465223a22e282ac222c227265636f7264223a6e756c6c7d", "expect": {"error": "MALFORMED"}},
+  {"id": "length-too-long", "requirements": ["WIR-045"], "bytes": "57574150532100000000001d7b226e6f7465223a22e282ac222c227265636f7264223a6e756c6c7d", "expect": {"error": "MALFORMED"}},
+  {"id": "cut-header", "requirements": ["WIR-045"], "bytes": "5757415053210000000000", "expect": {"error": "MALFORMED"}},
+  {"id": "not-canonical", "requirements": ["WIR-045"], "bytes": "57574150532100000000000e7b2262223a312c202261223a327d", "expect": {"error": "MALFORMED"}},
+  {"id": "body-is-an-array", "requirements": ["WIR-045"], "bytes": "5757415053210000000000025b5d", "expect": {"error": "MALFORMED"}},
+  {"id": "above-the-limit-of-an-exchange", "requirements": ["WIR-045"], "bytes": "575741505322000000400001", "expect": {"error": "TOO_LARGE"}}
+ ]
+}

@@ -1,0 +1,34 @@
+# Known limits of `wwaa-node` 0.1.0
+
+This page states plainly what this program cannot do, what it does not include yet, and what has not been proved.
+
+## Review and testing limits
+
+- **No outside audit.** Nobody outside the project has reviewed this code or its cryptography.
+- **Own code for one signature method.** Making and checking SLH-DSA signatures is our own code, written based on the FIPS 205 standard. ML-DSA and TLS come from the Go standard library.
+- **Laboratory runs only.** The largest test had 310 running nodes on one test network. The node has never run on the open internet. Results for larger numbers come from simulations.
+- **Passing tests are no proof.** The program passes all 1,035 mesh cases and all 597 core cases that come with this draft of the standard. They check single rules. They do not cover every order of events in a running network, and the authors of the draft wrote them.
+- **Draft protocol only.** Version 0.1.0 follows a draft of WWAP Mesh and refuses the `public` mesh.
+
+## What this version does not implement
+
+- **Missing mesh roles:** `directory` (searching all records with filters), `mailbox` (holding messages for offline nodes), `keeper` (storing shared files and ledgers), and `witness` (recording events for others) are not active in `wwaa-node` 0.1.0.
+- **Missing discovery and carriers:** local network discovery (multicast DNS) and other ways to carry records (such as DNS, radio, relays, or Bundle Protocol) are not included.
+- **No ledger or payments:** the KNC payment ledger and paid exchanges are not part of this program.
+- **No Windows:** version 0.1.0 runs on Linux and macOS.
+- **Single transport:** nodes speak HTTPS over TCP with TLS 1.3 only. Alternative transports (QUIC, WebSocket, and direct TLS frame streams) are not active.
+
+## What the protocol and program cannot stop
+
+- **An operator with many addresses.** An attacker who runs many nodes across many different IP networks can still hide or delay records, hide newer versions of a record, or stop records from being copied to other nodes after honest nodes leave.
+- **A complete network cut.** No program can repair a network that is completely cut off, or reach across a country that disconnects itself from the outside network.
+- **Isolating a new node.** If every introduction card a new node receives comes from an attacker, the attacker can show it a false network or no contacts at all.
+- **Young networks splitting.** During the first 24 hours of a small network, no node claims to hold a complete copy of its key range (`covers` is `false` in `status`). If the first node stops before other nodes reach 4 active contacts, the network can stay split until someone shares another card.
+- **A wrong clock after starting.** After starting, if the node detects a clock problem, it compares its time with its contacts. If most of those contacts are controlled by an attacker, they can trick the node into trusting a wrong clock.
+- **Loss of all copies.** A record stays available only while at least one honest node storing it, or the node that created it, still keeps a copy.
+- **Flooding one node.** Rate limits and store limits (default 100,000 records, 2 GiB of canonical record data, 4 MiB per HTTPS message with at most 1 MiB of records in one `put`, 20 requests per second per address for each operation, at most 256 open long-poll waits with 64 per address group and 8 per address, and at most 4,096 scheduled records of others) are meant to limit disk and memory use, but this code is not audited, journal cleanup can use more than twice the configured byte limit on disk, and a flood can still make a target node unusable.
+- **Traffic visibility.** The node does not hide IP addresses, connection times, or message sizes. Nodes responsible for a lookup key (such as a topic or node ID) learn what key was searched for.
+- **Captured servers and forced keys.** Someone who takes control of a running server can read its files and use its working key until that key expires (up to 390 days). The draft protocol defines a key revocation record, but version 0.1.0 has no command to create one. Nothing here protects against a compromised device or a person forced to hand over keys.
+- **Truth of signed records.** A valid signature proves which identity signed a record. It does not prove that a listing or claim is honest or true.
+
+See section 15 of `mesh.md` in [wwaa-spec](https://github.com/worldwideagent/wwaa-spec) for the draft security and privacy notes of the protocol.

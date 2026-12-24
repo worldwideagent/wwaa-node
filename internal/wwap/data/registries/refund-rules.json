@@ -1,0 +1,11 @@
+{
+  "registry": "refund-rules",
+  "description": "What happens to money that was charged when the answer is not delivered as agreed.",
+  "document": "WWAP-CORE",
+  "revision": 1,
+  "entries": [
+    {"name": "full-if-undelivered", "meaning": "Everything charged is returned when the operation ends in state failed", "status": "active"},
+    {"name": "charge-on-ready", "meaning": "Nothing is charged before the answer is stored. The charge is made after that and before the operation becomes ready", "status": "active"},
+    {"name": "none-after-ready", "meaning": "Nothing is returned after state ready, except when the content cannot be fetched during retain_seconds. Before that, full-if-undelivered applies", "status": "active"}
+  ]
+}

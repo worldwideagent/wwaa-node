@@ -1,0 +1,88 @@
+# Three-node private test mesh on one machine.
+#
+# How to start and pass the card of node1 to node2 and node3:
+#
+# 1. Build the image from the repository root:
+#      docker compose -f deploy/compose.yaml build
+#
+# 2. Initialize node1 (creates a new private mesh; read the notice and type yes):
+#      docker compose -f deploy/compose.yaml run --rm node1 \
+#        init -data /data -listen 0.0.0.0:8443 -address https://node1:8443 -name node1
+#
+# 3. Export the introduction card of node1 to a host file (-T avoids TTY newlines):
+#      docker compose -f deploy/compose.yaml run --rm -T node1 \
+#        card -data /data > ./node1.card
+#
+# 4. Make sure container UID 65532 can read node1.card, then initialize node2 and node3:
+#      chmod 0644 ./node1.card
+#      docker compose -f deploy/compose.yaml run --rm -v "$PWD/node1.card:/card:ro" node2 \
+#        init -data /data -listen 0.0.0.0:8443 -address https://node2:8443 -join /card -name node2
+#      docker compose -f deploy/compose.yaml run --rm -v "$PWD/node1.card:/card:ro" node3 \
+#        init -data /data -listen 0.0.0.0:8443 -address https://node3:8443 -join /card -name node3
+#
+# 5. Start all three nodes, wait a few seconds, and inspect status:
+#      docker compose -f deploy/compose.yaml up -d
+#      docker compose -f deploy/compose.yaml exec node1 /wwaa-node status -data /data
+#
+# 6. Let node3 leave. Its container ends with the node, so this command itself can
+#    report the code 137. "docker compose ps -a" then shows that node3 exited with 0:
+#      docker compose -f deploy/compose.yaml exec node3 /wwaa-node leave -data /data
+#
+# Address groups and what status will show:
+# All three containers share one Docker bridge subnet, so they share the same
+# first 16 bits of their IPv4 address and lie in one single address group.
+# Because of this, and because there are only three nodes and one card source,
+# status will show state "linked" (after a few seconds in "seeking" on node1)
+# and never "joined", with reasons:
+#   - FEW_CONTACTS (fewer than 4 live contacts with a matched TLS pin)
+#   - FEW_NETWORKS (pinned contacts from the last 24 hours lie in fewer than 3 address groups)
+#   - SINGLE_SOURCE (all contacts came from one introduction card)
+#   - NOT_FINDABLE (fewer than 3 covering nodes returned its own record in the last 24 hours)
+# All features included in version 0.1.0 work in "linked", though health checks
+# have not all passed. The group limit of 2 nodes per group does not apply while
+# contacts lie in fewer than 8 groups.
+
+x-node-common: &node-common
+  build:
+    context: ..
+    dockerfile: Dockerfile
+  command: ["run", "-data", "/data"]
+  environment:
+    GOMEMLIMIT: 200MiB
+  user: "65532:65532"
+  read_only: true
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+  mem_limit: 256m
+  pids_limit: 128
+  restart: "no"
+  networks:
+    - mesh
+
+services:
+  node1:
+    <<: *node-common
+    volumes:
+      - node1_data:/data
+
+  node2:
+    <<: *node-common
+    volumes:
+      - node2_data:/data
+
+  node3:
+    <<: *node-common
+    volumes:
+      - node3_data:/data
+
+networks:
+  mesh:
+    driver: bridge
+    internal: true
+
+volumes:
+  node1_data:
+  node2_data:
+  node3_data:

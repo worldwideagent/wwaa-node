@@ -1,0 +1,11 @@
+{
+ "document": "WWAP-MESH",
+ "document_version": 1,
+ "group": "files",
+ "about": "A file that repeats one byte, and what a holder states about it.",
+ "cases": [
+  {"id": "one-piece", "requirements": ["MSH-005"], "bytes": {"repeat": "41", "times": 262144}, "expect": {"name": "shake256-512:492f7a815562bbebf81e0d77777aacce76dee4692f0f548638811e147ab385d2d85a9500e8d68bb6b0708f2f872b3b7ea4afabf7f960eb32c5fadb9ba109776c", "root": "shake256-512:699654280074cf8a74a06711ff98afbc92b5b0f97791b01ab3cf459d787ba6195075526c2ca16e661842cc5d234450ba1f438b65a0ec569742f4409f71fe4ee7", "count": "1", "size": "262144"}},
+  {"id": "two-pieces", "requirements": ["MSH-005"], "bytes": {"repeat": "41", "times": 262145}, "expect": {"name": "shake256-512:4ca11bbc0bc6ecf16ced165be74717346bf9402ed702243c485613a4536025f6ce7f69c865d71073262a4b71ff9db928d1798787c3d53b9992db5152729c448a", "root": "shake256-512:34515622593e76679e8d95279516c4af20f4f933ca16684503d82b42e8674ff1b8faf226519fae50270d15e5bd613c9c752a3f8949b1991947eb7b38a4147f70", "count": "2", "size": "262145"}},
+  {"id": "three-pieces", "requirements": ["MSH-005"], "bytes": {"repeat": "41", "times": 700000}, "expect": {"name": "shake256-512:53cf0d5b8431478b24d07f758b24a6baf05f1c792b63c104bd719b4c3c6f1b6e5f61b3ea5b626e1f0d92c2c4fc7efd3019d3d647c685341d479b036afdf5b851", "root": "shake256-512:7aaa0751d54b8714e79b3853df8317751b9737b36326593a8f690b00c81c8e8c8ae1210605501a38f428aa2d23f9abf9ba26fd5c550fc177b45a9a02caeb502c", "count": "3", "size": "700000"}}
+ ]
+}

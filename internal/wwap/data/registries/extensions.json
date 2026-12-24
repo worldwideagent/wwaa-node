@@ -1,0 +1,20 @@
+{
+  "registry": "extensions",
+  "description": "Extension names used by the standard documents.",
+  "document": "WWAP standard documents",
+  "revision": 1,
+  "entries": [
+    {"name": "keep-delegations/1", "meaning": "In an identity record, the digests of earlier delegations that stay valid after the key change. Always critical", "reference": "core.md 5.3", "status": "active"},
+    {"name": "rehash/1", "meaning": "In an identity record, the digests of all earlier identity records under a new digest algorithm. Never critical", "reference": "core.md 4.2", "status": "active"},
+    {"name": "order/1", "meaning": "In a quote, the order that it sells: {\"order_digest\"}. Always critical", "reference": "trade.md 2.1", "status": "active"},
+    {"name": "subject-to-availability/1", "meaning": "In a quote, true: the provider has not set the stock or capacity aside and may still decline. Always critical", "reference": "core.md 7.2", "status": "active"},
+    {"name": "reversible-until/1", "meaning": "In a receipt with status booked, the instant after which the rail cannot reverse the payment. Never critical", "reference": "core.md 7.4", "status": "active"},
+    {"name": "charge/1", "meaning": "In an answer, the amount to charge for each payee of the quote, in the same order: an array of amounts. Always critical", "reference": "core.md 8", "status": "active"},
+    {"name": "charge-until/1", "meaning": "In a receipt with still_chargeable above zero, the instant from which its issuer makes no charge any more. Never critical", "reference": "core.md 8", "status": "active"},
+    {"name": "records-lost/1", "meaning": "In a manifest, the instant after which the records of the issuer are incomplete. Never critical", "reference": "core.md 7.3", "status": "active"},
+    {"name": "book/1", "meaning": "In a quote, a payment, an allowance and every other record that orders money at a record keeper: the only book in which it has effect, and the most that its signer pays for the entry: {\"book\", \"term_record\", \"fee\"}. Always critical", "reference": "ledger.md 12", "status": "active"},
+    {"name": "filter/1", "meaning": "In a question to a directory, the properties that a listing must have. Always critical", "reference": "mesh.md 8.4", "status": "active"},
+    {"name": "placement/1", "meaning": "For each entry of a ranking in the same order, whether somebody paid for its place, who and how much. Always critical", "reference": "mesh.md 6", "status": "active"},
+    {"name": "call/1", "meaning": "In a quote, the offer for a call for work: {\"replaces\", \"setup_since\"}. The call takes the place of the request. Always critical", "reference": "market.md 2", "status": "active"}
+  ]
+}

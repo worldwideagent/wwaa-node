@@ -1,0 +1,437 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:wwap:schema:ledger:1",
+  "title": "WWAP Ledger records, version 1",
+  "description": "ledger.md states the rules that a schema cannot express. wwap.entry and wwap.certificate have no signatures.",
+  "$defs": {
+    "ledger.digest_or_null": {"anyOf": [{"$ref": "urn:wwap:schema:core:1#/$defs/digest"}, {"type": "null"}]},
+    "ledger.instant_or_null": {"anyOf": [{"$ref": "urn:wwap:schema:core:1#/$defs/instant"}, {"type": "null"}]},
+    "ledger.counter_or_null": {"anyOf": [{"$ref": "urn:wwap:schema:core:1#/$defs/counter"}, {"type": "null"}]},
+    "ledger.exponent": {"type": "integer", "minimum": 0, "maximum": 30},
+    "ledger.delta": {"type": "string", "pattern": "^-?[1-9][0-9]{0,37}$"},
+    "ledger.account": {"type": "string", "pattern": "^(own|(book:)?[a-z0-9-]{3,32}:([0-9a-f]{2}){32,128}|old:[!-~]{1,200})$"},
+    "ledger.entry_name": {"type": "string", "pattern": "^(pause|[a-z0-9-]{3,32}:([0-9a-f]{2}){32,128}|outside:[ -~]{1,200})$"},
+    "ledger.size_and_root": {
+      "type": "object",
+      "properties": {"size": {"$ref": "urn:wwap:schema:core:1#/$defs/counter"}, "root": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"}},
+      "required": ["size", "root"],
+      "additionalProperties": false
+    },
+    "ledger.state": {
+      "type": "object",
+      "properties": {"count": {"$ref": "urn:wwap:schema:core:1#/$defs/counter"}, "root": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"}},
+      "required": ["count", "root"],
+      "additionalProperties": false
+    },
+    "ledger.money_list": {"type": "array", "items": {"$ref": "urn:wwap:schema:core:1#/$defs/money"}, "minItems": 0, "maxItems": 64, "description": "At most one for each asset_id, sorted by it"},
+    "ledger.open": {"type": "array", "items": {"$ref": "urn:wwap:schema:core:1#/$defs/counter"}, "minItems": 1, "maxItems": 257, "uniqueItems": true, "description": "In order of the numbers"},
+    "ledger.limit": {
+      "type": "object",
+      "properties": {
+        "book": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "asset_id": {"$ref": "urn:wwap:schema:core:1#/$defs/asset_id"},
+        "exponent": {"$ref": "#/$defs/ledger.exponent"},
+        "amount": {"$ref": "urn:wwap:schema:core:1#/$defs/counter"}
+      },
+      "required": ["book", "asset_id", "exponent", "amount"],
+      "additionalProperties": false
+    },
+    "ledger.rules": {
+      "type": "object",
+      "properties": {
+        "entries_per_day": {"type": "integer", "minimum": 1, "maximum": 9999999999},
+        "accounts_per_day": {"type": "integer", "minimum": 0, "maximum": 9999999999},
+        "opens_with": {"$ref": "#/$defs/ledger.money_list"},
+        "prices": {"$ref": "#/$defs/ledger.money_list"},
+        "compare_above": {"$ref": "#/$defs/ledger.money_list"},
+        "witnesses": {"type": "array", "items": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"}, "minItems": 0, "maxItems": 16, "uniqueItems": true, "description": "Sorted"},
+        "witnesses_needed": {"type": "integer", "minimum": 1, "maximum": 16},
+        "limits": {"type": "array", "items": {"$ref": "#/$defs/ledger.limit"}, "minItems": 0, "maxItems": 256, "description": "Sorted by book, asset_id and exponent"},
+        "readers": {"type": "array", "items": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"}, "minItems": 0, "maxItems": 256, "uniqueItems": true, "description": "Sorted"},
+        "document": {"$ref": "#/$defs/ledger.digest_or_null"}
+      },
+      "required": ["entries_per_day", "accounts_per_day", "opens_with", "prices", "compare_above", "witnesses", "witnesses_needed", "limits", "readers", "document"],
+      "additionalProperties": false
+    },
+    "ledger.tiles": {"type": "array", "items": {"type": "string", "pattern": "^[A-Za-z0-9_-]{86,1366}$"}, "minItems": 1, "maxItems": 32, "description": "Each tile in base64url, from the bottom to the top"},
+    "ledger.head": {
+      "type": "object",
+      "properties": {
+        "turn": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {"record": {"$ref": "#/$defs/wwap.turn"}, "cosigns": {"type": "array", "items": {"$ref": "#/$defs/wwap.cosign"}, "minItems": 1, "maxItems": 13}},
+              "required": ["record", "cosigns"],
+              "additionalProperties": false
+            },
+            {"type": "null"}
+          ]
+        },
+        "checkpoint": {"$ref": "#/$defs/wwap.checkpoint"},
+        "cosigns": {"type": "array", "items": {"$ref": "#/$defs/wwap.cosign"}, "minItems": 1, "maxItems": 13}
+      },
+      "required": ["turn", "checkpoint", "cosigns"],
+      "additionalProperties": false
+    },
+    "wwap.book": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "wwap.book"},
+        "version": {"const": 1},
+        "book": {"$ref": "#/$defs/ledger.digest_or_null"},
+        "previous": {"$ref": "#/$defs/ledger.digest_or_null"},
+        "term": {"$ref": "urn:wwap:schema:core:1#/$defs/counter"},
+        "ledger_version": {"type": "integer", "minimum": 1, "maximum": 65535, "description": "The version of WWAP-LEDGER that the book follows in this term"},
+        "issuer": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "writers": {"type": "array", "items": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"}, "minItems": 2, "maxItems": 16, "uniqueItems": true, "description": "In the order of preference"},
+        "members": {"type": "array", "items": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"}, "minItems": 4, "maxItems": 13, "uniqueItems": true},
+        "quorum": {"type": "integer", "minimum": 3, "maximum": 13},
+        "gather_seconds": {"type": "integer", "minimum": 0, "maximum": 60},
+        "pulse_seconds": {"type": "integer", "minimum": 10, "maximum": 86400},
+        "silent_seconds": {"type": "integer", "minimum": 300, "maximum": 7776000},
+        "keep_seconds": {"type": "integer", "minimum": 34560000, "maximum": 9999999999},
+        "rules": {"$ref": "#/$defs/ledger.rules"},
+        "carried": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {"last": {"type": "string", "pattern": "^[ -~]{1,200}$"}, "state": {"$ref": "#/$defs/ledger.state"}, "keeper": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"}},
+              "required": ["last", "state", "keeper"],
+              "additionalProperties": false
+            },
+            {"type": "null"}
+          ]
+        },
+        "enter_by": {"$ref": "#/$defs/ledger.instant_or_null"},
+        "nonce": {"$ref": "urn:wwap:schema:core:1#/$defs/identifier"},
+        "issued_at": {"$ref": "urn:wwap:schema:core:1#/$defs/instant"},
+        "extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/extensions"},
+        "critical_extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/critical_extensions"},
+        "signatures": {"$ref": "urn:wwap:schema:core:1#/$defs/signatures"}
+      },
+      "required": ["type", "version", "book", "previous", "term", "ledger_version", "issuer", "writers", "members", "quorum", "gather_seconds", "pulse_seconds", "silent_seconds", "keep_seconds", "rules", "carried", "enter_by", "nonce", "issued_at", "signatures"],
+      "additionalProperties": false
+    },
+    "wwap.book-consent": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "wwap.book-consent"},
+        "version": {"const": 1},
+        "issuer": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "book_record": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "issued_at": {"$ref": "urn:wwap:schema:core:1#/$defs/instant"},
+        "extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/extensions"},
+        "critical_extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/critical_extensions"},
+        "signatures": {"$ref": "urn:wwap:schema:core:1#/$defs/signatures"}
+      },
+      "required": ["type", "version", "issuer", "book_record", "issued_at", "signatures"],
+      "additionalProperties": false
+    },
+    "wwap.entry": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "wwap.entry"},
+        "version": {"const": 1},
+        "book": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "position": {"$ref": "urn:wwap:schema:core:1#/$defs/counter"},
+        "kind": {"$ref": "urn:wwap:schema:core:1#/$defs/name"},
+        "records": {"type": "array", "items": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"}, "minItems": 0, "maxItems": 64, "uniqueItems": true},
+        "names": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {"name": {"$ref": "#/$defs/ledger.entry_name"}, "last": {"$ref": "#/$defs/ledger.counter_or_null"}, "until": {"$ref": "#/$defs/ledger.instant_or_null"}},
+            "required": ["name", "last", "until"],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 64
+        },
+        "spent": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "identity": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+              "key_id": {"$ref": "urn:wwap:schema:core:1#/$defs/key_id"},
+              "asset_id": {"$ref": "urn:wwap:schema:core:1#/$defs/asset_id"},
+              "exponent": {"$ref": "#/$defs/ledger.exponent"},
+              "delta": {"$ref": "#/$defs/ledger.delta"},
+              "until": {"$ref": "urn:wwap:schema:core:1#/$defs/instant"}
+            },
+            "required": ["identity", "key_id", "asset_id", "exponent", "delta", "until"],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 16
+        },
+        "by": {"$ref": "#/$defs/ledger.digest_or_null"},
+        "from": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "book": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+                "sequence": {"$ref": "urn:wwap:schema:core:1#/$defs/counter"},
+                "entry": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+                "open": {"$ref": "#/$defs/ledger.open"},
+                "refused": {"$ref": "urn:wwap:schema:core:1#/$defs/counter"}
+              },
+              "required": ["book", "sequence", "entry", "open", "refused"],
+              "additionalProperties": false
+            },
+            {"type": "null"}
+          ]
+        },
+        "to": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "book": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+                "sequence": {"$ref": "urn:wwap:schema:core:1#/$defs/counter"},
+                "account": {"$ref": "#/$defs/ledger.digest_or_null"},
+                "entry": {"$ref": "#/$defs/ledger.digest_or_null"},
+                "open": {"anyOf": [{"$ref": "#/$defs/ledger.open"}, {"type": "null"}]}
+              },
+              "required": ["book", "sequence", "account", "entry", "open"],
+              "additionalProperties": false
+            },
+            {"type": "null"}
+          ]
+        },
+        "limits": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/ledger.limit"},
+          "minItems": 0,
+          "maxItems": 16
+        },
+        "postings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "account": {"$ref": "#/$defs/ledger.account"},
+              "part": {"type": "string", "enum": ["free", "held"]},
+              "asset_id": {"$ref": "urn:wwap:schema:core:1#/$defs/asset_id"},
+              "exponent": {"$ref": "#/$defs/ledger.exponent"},
+              "delta": {"$ref": "#/$defs/ledger.delta"}
+            },
+            "required": ["account", "part", "asset_id", "exponent", "delta"],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 256
+        },
+        "results": {"type": "array", "items": {"type": "object"}, "minItems": 0, "maxItems": 8, "description": "Records of their own types, without signatures"},
+        "since": {"$ref": "#/$defs/ledger.instant_or_null"},
+        "nonce": {"$ref": "urn:wwap:schema:core:1#/$defs/identifier"},
+        "recorded_at": {"$ref": "urn:wwap:schema:core:1#/$defs/instant"},
+        "extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/extensions"},
+        "critical_extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/critical_extensions"}
+      },
+      "required": ["type", "version", "book", "position", "kind", "records", "names", "spent", "by", "from", "to", "limits", "postings", "results", "since", "nonce", "recorded_at"],
+      "additionalProperties": false
+    },
+    "wwap.checkpoint": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "wwap.checkpoint"},
+        "version": {"const": 1},
+        "book": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "term": {"$ref": "urn:wwap:schema:core:1#/$defs/counter"},
+        "epoch": {"$ref": "urn:wwap:schema:core:1#/$defs/counter"},
+        "writer": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "size": {"$ref": "urn:wwap:schema:core:1#/$defs/counter"},
+        "root": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "state": {"$ref": "#/$defs/ledger.state"},
+        "issued_at": {"$ref": "urn:wwap:schema:core:1#/$defs/instant"},
+        "extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/extensions"},
+        "critical_extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/critical_extensions"},
+        "signatures": {"$ref": "urn:wwap:schema:core:1#/$defs/signatures"}
+      },
+      "required": ["type", "version", "book", "term", "epoch", "writer", "size", "root", "state", "issued_at", "signatures"],
+      "additionalProperties": false
+    },
+    "wwap.cosign": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "wwap.cosign"},
+        "version": {"const": 1},
+        "issuer": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "book": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "term": {"$ref": "urn:wwap:schema:core:1#/$defs/counter"},
+        "epoch": {"$ref": "urn:wwap:schema:core:1#/$defs/counter"},
+        "statement": {"type": "string", "enum": ["seen", "checkpoint", "turn", "ready"]},
+        "subject": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "size": {"$ref": "urn:wwap:schema:core:1#/$defs/counter"},
+        "root": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "ready_from": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {"held": {"$ref": "urn:wwap:schema:core:1#/$defs/counter"}, "checked": {"$ref": "urn:wwap:schema:core:1#/$defs/counter"}},
+              "required": ["held", "checked"],
+              "additionalProperties": false
+            },
+            {"type": "null"}
+          ]
+        },
+        "issued_at": {"$ref": "urn:wwap:schema:core:1#/$defs/instant"},
+        "extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/extensions"},
+        "critical_extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/critical_extensions"},
+        "signatures": {"$ref": "urn:wwap:schema:core:1#/$defs/signatures"}
+      },
+      "required": ["type", "version", "issuer", "book", "term", "epoch", "statement", "subject", "size", "root", "ready_from", "issued_at", "signatures"],
+      "additionalProperties": false
+    },
+    "wwap.turn": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "wwap.turn"},
+        "version": {"const": 1},
+        "book": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "term": {"$ref": "urn:wwap:schema:core:1#/$defs/counter"},
+        "epoch": {"type": "string", "pattern": "^[1-9][0-9]{0,37}$"},
+        "writer": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "start": {"$ref": "#/$defs/ledger.size_and_root"},
+        "last_covered": {"$ref": "#/$defs/ledger.instant_or_null"},
+        "reason": {"type": "string", "enum": ["planned", "silent", "fault"]},
+        "issued_at": {"$ref": "urn:wwap:schema:core:1#/$defs/instant"},
+        "extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/extensions"},
+        "critical_extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/critical_extensions"},
+        "signatures": {"$ref": "urn:wwap:schema:core:1#/$defs/signatures"}
+      },
+      "required": ["type", "version", "book", "term", "epoch", "writer", "start", "last_covered", "reason", "issued_at", "signatures"],
+      "additionalProperties": false
+    },
+    "wwap.certificate": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "wwap.certificate"},
+        "version": {"const": 1},
+        "book": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "terms": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "record": {"$ref": "#/$defs/wwap.book"},
+              "consents": {"type": "array", "items": {"$ref": "#/$defs/wwap.book-consent"}, "minItems": 3, "maxItems": 42},
+              "proof": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {"head": {"$ref": "#/$defs/ledger.head"}, "entry": {"$ref": "#/$defs/wwap.entry"}, "tiles": {"$ref": "#/$defs/ledger.tiles"}},
+                    "required": ["head", "entry", "tiles"],
+                    "additionalProperties": false
+                  },
+                  {"type": "null"}
+                ]
+              }
+            },
+            "required": ["record", "consents", "proof"],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 64
+        },
+        "head": {"$ref": "#/$defs/ledger.head"},
+        "entries": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {"entry": {"$ref": "#/$defs/wwap.entry"}, "tiles": {"$ref": "#/$defs/ledger.tiles"}},
+            "required": ["entry", "tiles"],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 256
+        }
+      },
+      "required": ["type", "version", "book", "terms", "head", "entries"],
+      "additionalProperties": false
+    },
+    "wwap.transfer": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "wwap.transfer"},
+        "version": {"const": 1},
+        "transfer_id": {"$ref": "urn:wwap:schema:core:1#/$defs/identifier"},
+        "issuer": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "book": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "via": {"type": "array", "items": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"}, "minItems": 0, "maxItems": 3, "description": "In the order in which the money passes them"},
+        "to_book": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "to_account": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "amount": {"$ref": "urn:wwap:schema:core:1#/$defs/money"},
+        "fee": {"$ref": "urn:wwap:schema:core:1#/$defs/counter", "description": "In the asset of amount"},
+        "for": {"$ref": "#/$defs/ledger.digest_or_null"},
+        "issued_at": {"$ref": "urn:wwap:schema:core:1#/$defs/instant"},
+        "expires_at": {"$ref": "urn:wwap:schema:core:1#/$defs/instant"},
+        "extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/extensions"},
+        "critical_extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/critical_extensions"},
+        "signatures": {"$ref": "urn:wwap:schema:core:1#/$defs/signatures"}
+      },
+      "required": ["type", "version", "transfer_id", "issuer", "book", "via", "to_book", "to_account", "amount", "fee", "for", "issued_at", "expires_at", "signatures"],
+      "additionalProperties": false
+    },
+    "wwap.paid-in": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "wwap.paid-in"},
+        "version": {"const": 1},
+        "issuer": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "book": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "name": {"type": "string", "pattern": "^outside:[ -~]{1,200}$"},
+        "account": {"type": "string", "pattern": "^(book:)?[a-z0-9-]{3,32}:([0-9a-f]{2}){32,128}$"},
+        "amount": {"$ref": "urn:wwap:schema:core:1#/$defs/money"},
+        "issued_at": {"$ref": "urn:wwap:schema:core:1#/$defs/instant"},
+        "extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/extensions"},
+        "critical_extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/critical_extensions"},
+        "signatures": {"$ref": "urn:wwap:schema:core:1#/$defs/signatures"}
+      },
+      "required": ["type", "version", "issuer", "book", "name", "account", "amount", "issued_at", "signatures"],
+      "additionalProperties": false
+    },
+    "wwap.book-read": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "wwap.book-read"},
+        "version": {"const": 1},
+        "issuer": {"$ref": "#/$defs/ledger.digest_or_null"},
+        "audience": {"$ref": "#/$defs/ledger.digest_or_null"},
+        "book": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"},
+        "known_term": {"$ref": "#/$defs/ledger.digest_or_null"},
+        "positions": {"type": "array", "items": {"$ref": "urn:wwap:schema:core:1#/$defs/counter"}, "minItems": 0, "maxItems": 256, "uniqueItems": true},
+        "names": {"type": "array", "items": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"}, "minItems": 0, "maxItems": 1024, "uniqueItems": true},
+        "nonce": {"$ref": "urn:wwap:schema:core:1#/$defs/identifier"},
+        "issued_at": {"$ref": "urn:wwap:schema:core:1#/$defs/instant"},
+        "extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/extensions"},
+        "critical_extensions": {"$ref": "urn:wwap:schema:core:1#/$defs/critical_extensions"},
+        "signatures": {"$ref": "urn:wwap:schema:core:1#/$defs/signatures"}
+      },
+      "required": ["type", "version", "issuer", "audience", "book", "known_term", "positions", "names", "nonce", "issued_at"],
+      "additionalProperties": false
+    },
+    "book/1": {
+      "type": "object",
+      "properties": {"book": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"}, "term_record": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"}, "fee": {"$ref": "urn:wwap:schema:core:1#/$defs/counter"}},
+      "required": ["book", "term_record", "fee"],
+      "additionalProperties": false,
+      "description": "In wwap.quote and in other records that order money. fee is in the asset of the record"
+    },
+    "body.book-read": {
+      "type": "object",
+      "properties": {"record": {"type": "object"}, "evidence": {"$ref": "urn:wwap:schema:bodies:1#/$defs/evidence"}},
+      "required": ["record", "evidence"],
+      "additionalProperties": false
+    },
+    "body.book-read-reply": {
+      "type": "object",
+      "properties": {"certificate": {"$ref": "#/$defs/wwap.certificate"}, "objects": {"$ref": "urn:wwap:schema:bodies:1#/$defs/objects"}, "evidence": {"$ref": "urn:wwap:schema:bodies:1#/$defs/evidence"}},
+      "required": ["certificate", "objects", "evidence"],
+      "additionalProperties": false
+    }
+  }
+}

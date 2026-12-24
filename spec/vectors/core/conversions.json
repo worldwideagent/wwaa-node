@@ -1,0 +1,17 @@
+{
+ "document": "WWAP-CORE",
+ "document_version": 1,
+ "group": "conversions",
+ "about": "An amount that a bridge writes with another exponent. The result is exact or a refusal.",
+ "cases": [
+  {"id": "more-places", "requirements": ["WIR-042"], "amount": "250", "exponent": 2, "target_exponent": 6, "expect": "2500000"},
+  {"id": "fewer-places", "requirements": ["WIR-042"], "amount": "2500000", "exponent": 6, "target_exponent": 2, "expect": "250"},
+  {"id": "same-places", "requirements": ["WIR-042"], "amount": "7", "exponent": 6, "target_exponent": 6, "expect": "7"},
+  {"id": "nothing", "requirements": ["WIR-042"], "amount": "0", "exponent": 6, "target_exponent": 0, "expect": "0"},
+  {"id": "a-part-of-a-cent", "requirements": ["WIR-042"], "amount": "2505000", "exponent": 6, "target_exponent": 2, "expect": {"error": "ASSET_MISMATCH"}},
+  {"id": "smallest-part-lost", "requirements": ["WIR-042"], "amount": "2500001", "exponent": 6, "target_exponent": 2, "expect": {"error": "ASSET_MISMATCH"}},
+  {"id": "38-digits", "requirements": ["WIR-042"], "amount": "1000000000000000000000000000000000", "exponent": 2, "target_exponent": 6, "expect": "10000000000000000000000000000000000000"},
+  {"id": "39-digits", "requirements": ["WIR-042"], "amount": "10000000000000000000000000000000000", "exponent": 2, "target_exponent": 6, "expect": {"error": "ASSET_MISMATCH"}},
+  {"id": "needs-exact-integers", "requirements": ["WIR-042"], "amount": "9007199254740993", "exponent": 0, "target_exponent": 2, "expect": "900719925474099300"}
+ ]
+}

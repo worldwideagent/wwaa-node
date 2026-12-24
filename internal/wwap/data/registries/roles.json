@@ -1,0 +1,11 @@
+{
+  "registry": "roles",
+  "description": "What a node does for others, beside holding the records of its region.",
+  "document": "WWAP-MESH",
+  "revision": 1,
+  "entries": [
+    {"name": "directory", "meaning": "Holds listings of the whole key space and answers questions with a filter", "reference": "mesh.md 8.4", "status": "active"},
+    {"name": "keeper", "meaning": "Keeps copies of public files and books", "reference": "mesh.md 8.5", "status": "active"},
+    {"name": "mailbox", "meaning": "Keeps parcels for identities that it agreed to serve", "reference": "mesh.md 9", "status": "active"}
+  ]
+}

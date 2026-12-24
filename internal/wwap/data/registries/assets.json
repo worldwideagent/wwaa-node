@@ -1,0 +1,11 @@
+{
+  "registry": "assets",
+  "description": "Assets named in the examples and vectors. A deployment pins its own copy.",
+  "document": "WWAP-CORE",
+  "revision": 1,
+  "entries": [
+    {"asset_id": "fiat:USD", "exponent": 6, "meaning": "United States dollar in millionths", "status": "active"},
+    {"asset_id": "fiat:EUR", "exponent": 6, "meaning": "Euro in millionths", "status": "active"},
+    {"asset_id": "test:credit", "exponent": 2, "meaning": "Test units without value", "status": "active"}
+  ]
+}

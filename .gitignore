@@ -1,0 +1,8 @@
+# A data folder holds secret keys. None belongs into the repository.
+*.key
+*.card
+*.wwap
+/data/
+/n[0-9]*/
+/wwaa-node
+/gocache/

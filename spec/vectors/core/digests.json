@@ -1,0 +1,16 @@
+{
+ "document": "WWAP-CORE",
+ "document_version": 1,
+ "group": "digests",
+ "about": "Signed bytes and digests of records, digests of raw bytes and key names. The records here show bytes only and are not complete records.",
+ "cases": [
+  {"id": "record", "requirements": ["WIR-011", "WIR-012"], "record": {"type": "wwap.lookup", "version": 1, "nonce": "n", "value": "\u20ac"}, "expect": {"signed_bytes": "777761702e6c6f6f6b75702f31007b226e6f6e6365223a226e222c2274797065223a22777761702e6c6f6f6b7570222c2276616c7565223a22e282ac222c2276657273696f6e223a317d", "digest": "shake256-512:9f634a6f28bfd26f34f06e2a39821e255246550141450d8a90eb515aed7ceccc8a61778e38550c5faa650f75093d42fc7666f6df2d784d85055fc182b62096b3"}},
+  {"id": "signatures-do-not-count", "requirements": ["WIR-011", "WIR-012"], "record": {"type": "wwap.lookup", "version": 1, "nonce": "n", "value": "\u20ac", "signatures": [{"suite": "x", "key_id": "y", "value": "z"}]}, "expect": {"signed_bytes": "777761702e6c6f6f6b75702f31007b226e6f6e6365223a226e222c2274797065223a22777761702e6c6f6f6b7570222c2276616c7565223a22e282ac222c2276657273696f6e223a317d", "digest": "shake256-512:9f634a6f28bfd26f34f06e2a39821e255246550141450d8a90eb515aed7ceccc8a61778e38550c5faa650f75093d42fc7666f6df2d784d85055fc182b62096b3"}},
+  {"id": "version-changes-the-label", "requirements": ["WIR-011"], "record": {"type": "wwap.lookup", "version": 2, "nonce": "n", "value": "\u20ac"}, "expect": {"signed_bytes": "777761702e6c6f6f6b75702f32007b226e6f6e6365223a226e222c2274797065223a22777761702e6c6f6f6b7570222c2276616c7565223a22e282ac222c2276657273696f6e223a327d", "digest": "shake256-512:d11c903b19c5d53a47565911bb1991d28727e98bbf9635095384a87a862dc1e988efbce99797779ab57eaa5b23927785a8217d2a456512229943c9bc205b3e06"}},
+  {"id": "empty-bytes", "requirements": ["WIR-012"], "bytes": "", "expect": {"digest": "shake256-512:664a24e4da324b8ba4b2319a0f71da9c8d77559e60892acf789433ae193bf71e72d70990a10fc2b2e86454259b0487366eea77082d90ab85e61f4238d02e1f30"}},
+  {"id": "raw-bytes", "requirements": ["WIR-012"], "bytes": "57574150", "expect": {"digest": "shake256-512:f1233029df1333f75c7e107f471d4894929763a5c616464c86178b6ab014795b74d84274242d4621e95ad1dd95e12414c47501be53ba07defa7987f15c0d3d63"}},
+  {"id": "raw-json-is-not-a-record", "requirements": ["WIR-012"], "bytes": "7b226e6f6e6365223a226e222c2274797065223a22777761702e6c6f6f6b7570222c2276616c7565223a22e282ac222c2276657273696f6e223a317d", "expect": {"digest": "shake256-512:7fedc5fd94ccda90a36232c851349a84a4819c97952aacc31e7a4fe0cfe39eddf048572e5d1de1d7fd6083f7461dd976e6712e1a804397cd67917d40d5e91ad9"}},
+  {"id": "key-id", "requirements": ["WIR-015"], "suite": "slh-dsa-shake-128f", "public_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8", "expect": {"key_id": "k84bdd027ecca44b1f37f95592ff2a1af"}},
+  {"id": "key-id-names-the-suite", "requirements": ["WIR-015"], "suite": "slh-dsa-shake-128s", "public_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8", "expect": {"key_id": "k43cf2344d5ba78a23a29d7ed317156e0"}}
+ ]
+}

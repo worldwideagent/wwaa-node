@@ -1,0 +1,151 @@
+package wwap
+
+import (
+	"bytes"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+)
+
+type M = map[string]any
+
+func key(n byte) *SlhKey {
+	s := bytes.Repeat([]byte{n}, 16)
+	return NewSlhKey("slh-dsa-shake-128f", s, s, s)
+}
+
+func signed(t *testing.T, k *SlhKey, m M) *Record {
+	t.Helper()
+	if err := SignWith(k)(m); err != nil {
+		t.Fatal(err)
+	}
+	b, err := Canonical(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := ParseRecord(b, "")
+	if err != nil {
+		t.Fatal(m["type"], err)
+	}
+	return r
+}
+
+type party struct {
+	name string
+	id   *Record
+	work *SlhKey
+	del  *Record
+	main *SlhKey
+}
+
+func newParty(t *testing.T, n byte, purposes ...any) *party {
+	p := &party{main: key(n), work: key(n + 1)}
+	p.id = signed(t, p.main, M{"type": "wwap.identity", "version": int64(1), "sequence": "0", "identity": nil, "previous": nil, "keys": []any{p.main.KeyObject()},
+		"threshold": int64(1), "next": nil, "nonce": "n" + fmt.Sprint(n), "issued_at": "2026-12-01T00:00:00Z"})
+	p.name = p.id.Digest()
+	p.del = signed(t, p.main, M{"type": "wwap.delegation", "version": int64(1), "delegation_id": "d" + fmt.Sprint(n), "identity": p.name, "identity_sequence": "0",
+		"key": p.work.KeyObject(), "purposes": purposes, "limits": []any{M{"asset_id": "test:credit", "exponent": int64(0), "record_keeper": nil, "max_per_operation": "50", "max_total": "60"}},
+		"not_before": "2026-12-01T00:00:00Z", "expires_at": "2027-03-01T00:00:00Z"})
+	return p
+}
+
+func (p *party) evidence() M {
+	return M{"identity_records": []any{p.id.Obj}, "delegations": []any{p.del.Obj}, "revocations": []any{}}
+}
+
+// TestExchange runs one purchase over the HTTPS binding with real signatures.
+func TestExchange(t *testing.T) {
+	now := at("2026-12-22T10:00:00Z")
+	c, s := newParty(t, 1, "ask", "spend"), newParty(t, 11, "offer", "record-payment", "serve")
+	p := NewProvider(s.name, NewStore(Policy{}), NoJournal{}, func() time.Time { return now })
+	p.Sign = SignWith(s.work)
+	h := (&Server{P: p, Evidence: s.evidence}).Handler()
+	money := func(a string) M { return M{"asset_id": "test:credit", "exponent": int64(0), "amount": a} }
+	q := signed(t, s.work, M{"type": "wwap.quote", "version": int64(1), "quote_id": "q", "issuer": s.name, "caller": c.name, "request_digest": RawDigest(nil), "service_id": "x",
+		"terms": M{"rights": []any{"read"}, "deliver_within_seconds": int64(600), "retain_seconds": int64(86400), "refund": "full-if-undelivered", "documents": []any{},
+			"payees": []any{M{"identity": s.name, "role": "provider", "amount": "40"}}},
+		"price": money("40"), "rail": "prepaid", "record_keeper": s.name, "selected_profiles": []any{"wwap:provider/1"}, "issued_at": "2026-12-22T10:00:00Z", "expires_at": "2026-12-22T11:00:00Z"})
+	if err := p.AddQuote(q); err != nil {
+		t.Fatal(err)
+	}
+	acc := func(k string, w *SlhKey) *Record {
+		return signed(t, w, M{"type": "wwap.acceptance", "version": int64(1), "operation_key": k, "caller": c.name, "audience": s.name, "quote_digest": q.Digest(),
+			"max_total": money("40"), "issued_at": "2026-12-22T10:00:00Z", "expires_at": "2026-12-22T10:30:00Z"})
+	}
+	a := acc("k1", c.work)
+	post := func(path string, r *Record) (int, []byte) {
+		body := M{"record": r.Obj, "evidence": c.evidence()}
+		if withRecords[r.Type] {
+			body["with"] = []any{}
+		}
+		b, _ := Canonical(body)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, path, bytes.NewReader(b)))
+		return w.Code, w.Body.Bytes()
+	}
+	caller := NewStore(Policy{})
+	reply := func(b []byte, isClose, repeated bool) *ReplyParts {
+		t.Helper()
+		r, err := ParseReply(b, q, a, isClose, repeated)
+		if err != nil {
+			t.Fatal(err, string(b[:min(len(b), 400)]))
+		}
+		if err := CheckReply(r, q, a, isClose, repeated); err != nil {
+			t.Fatal(err)
+		}
+		if err := caller.Merge(r.Evidence, now); err != nil {
+			t.Fatal(err)
+		}
+		for _, x := range []*Record{r.Operation, r.Answer, r.Receipt} {
+			if x != nil {
+				if _, err := caller.VerifyRecord(x, now); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		return r
+	}
+	other := acc("k1", key(99))
+	if st, b := post("/wwap/v1/consultations", other); st != 403 {
+		t.Fatal("a stranger's signature", st, string(b))
+	}
+	st, b := post("/wwap/v1/consultations", a)
+	if st != 202 || reply(b, false, false).Operation.Str("state") != "accepted" {
+		t.Fatal(st, string(b))
+	}
+	if st, b := post("/wwap/v1/consultations", acc("k2", c.work)); st != 409 {
+		t.Fatal("one quote, two keys", st, string(b))
+	}
+	content := []byte("result")
+	base := func(m M) M {
+		m["version"], m["issuer"], m["operation_key"], m["acceptance_digest"] = int64(1), s.name, "k1", a.Digest()
+		return m
+	}
+	ans := signed(t, s.work, base(M{"type": "wwap.answer", "audience": c.name, "content": M{"media_type": "text/plain", "size": "6", "digest": RawDigest(content)},
+		"sources": []any{}, "limits": []any{}, "issued_at": "2026-12-22T10:00:00Z"}))
+	rc := signed(t, s.work, base(M{"type": "wwap.receipt", "receipt_id": "r", "revision": "1", "previous": nil, "caller": c.name, "provider": s.name, "answer_digest": ans.Digest(), "rail": "prepaid",
+		"charged": money("40"), "returned": money("0"), "still_chargeable": money("0"), "payees": q.Map("terms")["payees"], "status": "booked", "recorded_at": "2026-12-22T10:00:00Z"}))
+	if _, err := p.Finish(c.name, "k1", Result{State: "ready", Answer: ans, Receipt: rc, Content: content}); err != nil {
+		t.Fatal(err)
+	}
+	look := signed(t, c.work, M{"type": "wwap.lookup", "version": int64(1), "caller": c.name, "audience": s.name, "operation_key": "k1", "acceptance_digest": a.Digest(), "nonce": "n1", "issued_at": "2026-12-22T10:00:00Z"})
+	st, b = post("/wwap/v1/operations/lookup", look)
+	r := reply(b, false, false)
+	if st != 200 || r.Operation.Str("state") != "ready" || !bytes.Equal(r.Content, content) {
+		t.Fatal(st, string(b))
+	}
+	if st, _ := post("/wwap/v1/operations/lookup", look); st != 422 {
+		t.Fatal("a lookup sent twice", st)
+	}
+	cl := signed(t, c.work, M{"type": "wwap.close", "version": int64(1), "caller": c.name, "audience": s.name, "operation_key": "k1", "acceptance_digest": a.Digest(), "nonce": "n2", "issued_at": "2026-12-22T10:00:00Z"})
+	st, b = post("/wwap/v1/operations/close", cl)
+	if r := reply(b, true, false); st != 200 || r.Answer != nil || r.Receipt == nil {
+		t.Fatal(st, string(b))
+	}
+	ac := NewAccount(q, a)
+	if err := ac.ApplyReceipt(r.Receipt); err != nil || ac.Totals().Spent.String() != "40" || ac.Totals().Held.Sign() != 0 {
+		t.Fatal(err, ac.Totals())
+	}
+}

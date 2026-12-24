@@ -1,0 +1,8 @@
+{
+  "registry": "facts",
+  "description": "Names that listings use in facts, with the unit or the values of each. A name that is a URI needs no entry.",
+  "document": "WWAP-MESH",
+  "revision": 1,
+  "entries": [
+  ]
+}

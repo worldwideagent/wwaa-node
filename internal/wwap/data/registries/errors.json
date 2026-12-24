@@ -1,0 +1,33 @@
+{
+  "registry": "errors",
+  "description": "Error codes. A client decides by the code.",
+  "document": "WWAP-CORE",
+  "revision": 1,
+  "entries": [
+    {"code": "MALFORMED", "http": 400, "status": "active"},
+    {"code": "UNSUPPORTED_RECORD", "http": 422, "status": "active"},
+    {"code": "UNSUPPORTED_PROFILE", "http": 422, "status": "active"},
+    {"code": "UNSUPPORTED_CRITICAL", "http": 422, "status": "active"},
+    {"code": "UNSUPPORTED_SUITE", "http": 422, "status": "active"},
+    {"code": "SIGNATURE_INVALID", "http": 403, "status": "active"},
+    {"code": "IDENTITY_FORKED", "http": 403, "status": "active"},
+    {"code": "NOT_AUTHORIZED", "http": 403, "status": "active"},
+    {"code": "BINDING_MISMATCH", "http": 422, "status": "active"},
+    {"code": "ASSET_MISMATCH", "http": 422, "status": "active"},
+    {"code": "USE_NOT_OFFERED", "http": 422, "status": "active"},
+    {"code": "NOT_AVAILABLE", "http": 409, "status": "active"},
+    {"code": "NOT_CURRENT", "http": 422, "status": "active"},
+    {"code": "QUOTE_EXPIRED", "http": 409, "status": "active"},
+    {"code": "LIMIT_TOO_LOW", "http": 422, "status": "active"},
+    {"code": "FUNDS_NOT_AVAILABLE", "http": 402, "status": "active"},
+    {"code": "OPERATION_KEY_CONFLICT", "http": 409, "status": "active"},
+    {"code": "OPERATION_NOT_FOUND", "http": 404, "status": "active"},
+    {"code": "TOO_LARGE", "http": 413, "status": "active"},
+    {"code": "BUSY", "http": 429, "status": "active"},
+    {"code": "EVIDENCE_MISSING", "http": 422, "status": "active"},
+    {"code": "EPOCH_ENDED", "http": 409, "status": "active"},
+    {"code": "BOOK_CONFLICT", "http": 409, "status": "active"},
+    {"code": "NOT_HELD", "http": 404, "status": "active"},
+    {"code": "NOT_WANTED", "http": 403, "status": "active"}
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "registry": "uses",
+  "description": "What a caller may do with an answer. A use that is not granted is not allowed. A name grants nothing beyond its meaning, and no use includes another.",
+  "document": "WWAP-CORE",
+  "revision": 1,
+  "entries": [
+    {"name": "read", "meaning": "People and agents of the caller read it for the stated request", "status": "active"},
+    {"name": "remember", "meaning": "Keep it in the caller's private memory after the request ends. A host that runs this memory for the caller alone may store it, gets no right of its own and can be replaced by another host", "status": "active"},
+    {"name": "use-internally", "meaning": "Use it in other work inside the caller's organisation", "status": "active"},
+    {"name": "quote", "meaning": "Show short parts to others with the source named", "status": "active"},
+    {"name": "build-on", "meaning": "Make and offer new work that depends on it, with the source named and its share paid if the terms set one", "status": "active"},
+    {"name": "republish", "meaning": "Give the whole text to others", "status": "active"},
+    {"name": "train", "meaning": "Train a new model with it", "status": "active"},
+    {"name": "tune", "meaning": "Adapt an existing model with it", "status": "active"},
+    {"name": "distill", "meaning": "Train a model on output that was made with it", "status": "active"},
+    {"name": "evaluate", "meaning": "Test a system with it, without publishing the result", "status": "active"},
+    {"name": "publish-evaluation", "meaning": "Publish the result of such a test", "status": "active"},
+    {"name": "process-elsewhere", "meaning": "Give it to a processor outside the caller's organisation for the stated request", "status": "active"}
+  ]
+}
