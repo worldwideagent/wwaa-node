@@ -954,6 +954,7 @@ func (n *Node) narrow() {
 func (n *Node) takeRegion(r mesh.Region, why string) {
 	n.mu.Lock()
 	n.places("region", "", n.clock.Now(), func() { n.table.SetRegion(&r) })
+	n.changed.Store(true) // a node that is killed now keeps its region
 	n.covers.SetRegion(&r, n.clock.Now())
 	n.hold.SetRegion(&r)
 	if why == "widened" && !n.rules.long { // with -waits long, grows finds those that have more for it

@@ -459,7 +459,7 @@ func (n *Node) askNow(ctx context.Context, p mesh.Peer, q question) (*answer, er
 		if err == nil {
 			n.replied(att, p.ID, pins, got.Found)
 			n.up(p.ID)
-			n.learn(p.ID, got)
+			n.learn(p.ID, got, len(pins) > 0 || len(got.Found.Arr("signatures")) > 0)
 			return got, nil
 		}
 		if n.table.Now {
@@ -490,23 +490,39 @@ func (n *Node) askNow(ctx context.Context, p mesh.Peer, q question) (*answer, er
 }
 
 // learn takes the nodes named in `near` as candidates (MSH-025, MSH-032), and
-// notes the difference between the clocks (MSH-031).
-func (n *Node) learn(id string, a *answer) {
+// notes the difference between the clocks (MSH-031). sure is true when a pin or a signature shows that this node gave
+// the answer. Only then does it say in which region the contact is.
+func (n *Node) learn(id string, a *answer, sure bool) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	now := n.clock.Now()
 	for _, p := range a.Near {
 		n.table.IntroduceBy(id, p, now)
 	}
-	n.places("region", id, now, func() {
-		if n.table.States(id, statedRegion(a.Found)) {
-			n.changed.Store(true)
-		}
-	})
+	if sure {
+		n.movedTo(id, statedRegion(a.Found), now)
+	}
 	if i := n.info[id]; i != nil {
 		i.Away = now.Sub(a.Found.Time("as_of"))
 		n.guard.Heard(id, a.Found.Time("as_of"), now, n.clock.Forward())
 	}
+}
+
+// movedTo gives a contact the region that it states now. The region that loses it gets its check sooner (MSH-036).
+func (n *Node) movedTo(id string, r *mesh.Region, now time.Time) {
+	var before *mesh.Region
+	if c := n.table.Get(id); c != nil {
+		before = c.Region
+	}
+	n.places("region", id, now, func() {
+		if !n.table.States(id, r) {
+			return
+		}
+		n.changed.Store(true)
+		if c := n.table.Get(id); c == nil || !n.table.SameList(c.Region, before) {
+			n.regions.Lost(before, n.table.Own())
+		}
+	})
 }
 
 // prove is MSH-026 for a node whose identity is known, from a card, from `near` or
@@ -653,6 +669,7 @@ func (n *Node) proveAt(ctx context.Context, a mesh.Address, id, source string, a
 			}
 			return wwap.Refuse(wwap.SignatureInvalid, "the answer is not signed")
 		}
+		got.Found = signed.Found // what the first answer said about the node itself is not proved
 		if proofAtt.host != att.host {
 			// The first host did not prove id; the second host did.
 			n.tried(att)
@@ -700,7 +717,7 @@ func (n *Node) proven(rec *wwap.Record, at []mesh.Address, pins map[string][]str
 	n.mu.Unlock()
 	n.offerLocked(got.Records, got.Evidence, group(used, got.ip), sources, now)
 	n.up(id)
-	n.learn(id, got)
+	n.learn(id, got, true)
 	n.log("proven", obj{"peer": name, "id": id, "address": used.Address, "placed": placed, "pin": matched})
 	n.publishSoon()
 }

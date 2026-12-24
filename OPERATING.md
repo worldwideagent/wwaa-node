@@ -75,7 +75,7 @@ If a node starts from an old backup or a second copy runs elsewhere, it will see
 
 If `node.json` exists and is damaged or unreadable, the node refuses to start. Restore `node.json` from a backup, or move it away and join again with a card. If `node.json` is missing while `records.jsonl` already holds records of this node, the node treats the clock as in doubt until you run `confirm-clock`.
 
-The node ends itself when its program fails in the middle of a change of the record store. The last line of the log then says `foreign_panic` or "Stopping because the store in DIR may be half changed", with your folder for DIR. The unfinished change is not used again. The systemd service starts the node after 10 seconds, and starting it by hand is safe too. If it ends again and again, stop it, keep the folder and report the line.
+The node ends itself when its program fails in the middle of a change of the record store. The log then says "Stopping because the store in DIR may be half changed", with your folder for DIR, and its last line begins with "foreign panic:". With `-events` the first of these lines is the event `foreign_panic`. The unfinished change is not used again. The systemd service starts the node after 10 seconds, and starting it by hand is safe too. If it ends again and again, stop it, keep a copy of the folder and report the two lines. Then restore `records.jsonl` from a backup, or move it away and join again with a card.
 
 ## Wrong clock
 

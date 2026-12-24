@@ -42,7 +42,7 @@ const ownNewer = "OWN_RECORD_NEWER"
 
 // signRecords signs what is new in the own node record and in the listing with the lab name, and what is old enough
 // for the next revision. While the node must not sign, it goes on with the records that it has.
-func (n *Node) signRecords() error {
+func (n *Node) signRecords() (err error) {
 	n.signing.Lock()
 	defer n.signing.Unlock()
 	if n.leaving.Load() {
@@ -75,12 +75,18 @@ func (n *Node) signRecords() error {
 	}
 	n.renew = now.Add(wwap.SlotLife)
 	n.mu.Unlock()
-	unsigned := false
+	unsigned, again := false, time.Time{}
 	defer func() {
-		if unsigned { // the record says something old, so it is due as soon as the node may sign again
-			n.mu.Lock()
-			n.renew = now
-			n.mu.Unlock()
+		if err != nil && may == nil { // a full disk, for example. Not at once, or it would sign the whole time
+			again = now.Add(newAddress)
+		}
+		n.mu.Lock()
+		defer n.mu.Unlock()
+		switch {
+		case unsigned: // the record says something old, so it is due as soon as the node may sign, whatever the clock says until then
+			n.renew = time.Time{}
+		case !again.IsZero() && again.Before(n.renew):
+			n.renew = again
 		}
 	}()
 	for _, o := range list {
@@ -97,7 +103,7 @@ func (n *Node) signRecords() error {
 			if cur := n.current(o, now); cur != nil && cur.Obj["listed"] != false {
 				switch {
 				case cur.Obj["withdrawn"] == true && now.Sub(cur.Time("issued_at")) < newAddress:
-					hold = true
+					hold, again = true, cur.Time("issued_at").Add(newAddress)
 				case cur.Obj["withdrawn"] == true:
 				case may != nil:
 					hold = true
@@ -105,7 +111,7 @@ func (n *Node) signRecords() error {
 					if err := n.withdrawPublicNode(now); err != nil {
 						return err
 					}
-					hold = true
+					hold, again = true, now.Add(newAddress)
 				}
 			}
 		}
@@ -113,7 +119,6 @@ func (n *Node) signRecords() error {
 		same := r != nil && says(r, o)
 		unsigned = unsigned || may != nil && !same
 		if may == nil && !hold && (!same || !now.Before(n.renewAt(r)) || !n.self.signs(r)) {
-			var err error
 			fresh = true
 			if r, err = n.signSlot(o, !same); err != nil {
 				return err

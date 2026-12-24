@@ -762,7 +762,8 @@ func (n *Node) meetOwn(r *wwap.Record) {
 // waits for the timer and does not use that action.
 func (n *Node) publishSoon() {
 	var due []*own
-	if foreign(n, "publish/soon", "store", nil, true, func() {
+	// What was collected before a panic is complete and is published.
+	foreign(n, "publish/soon", "store", nil, true, func() {
 		if len(n.table.Contacts()) > 0 {
 			now := n.clock.Now()
 			for _, o := range n.records {
@@ -783,7 +784,8 @@ func (n *Node) publishSoon() {
 				o.done = true
 			}
 		}
-	}) || len(due) == 0 {
+	})
+	if len(due) == 0 {
 		return
 	}
 	n.startTask(func() {

@@ -413,7 +413,10 @@ func (b *batch) verify(r *wwap.Record) (*verified, error) {
 	}
 	if err == nil && v.stored && b.h.items[r.Digest()] == nil {
 		if err = b.keepStored(r, s); err == nil {
+			was := b.h.changing
+			b.h.changing = true           // the delegation is stored already
 			b.h.renewRights(id, s, b.now) // it can be a longer delegation for the same key
+			b.h.changing = was
 		}
 	}
 	return v, err
@@ -478,7 +481,9 @@ func (b *batch) mergeOne(r *wwap.Record, s *wwap.Store) error {
 // chain has no gap. What the news say about rights holds also without room for them
 // (MSH-007).
 func (b *batch) learn(id string, s *wwap.Store) {
-	h, news, was := b.h, false, b.h.changing // the change ends when the rights are renewed, not with each line
+	h, news, was, begun := b.h, false, b.h.changing, b.h.begun
+	// When something of the evidence was stored, the change ends only when the rights are renewed.
+	mark := func() { h.changing = was || h.begun > begun }
 	p := h.party(id)
 	ev := s.EvidenceOf(id)
 	gap := int64(1) << 62
@@ -491,7 +496,7 @@ func (b *batch) learn(id string, s *wwap.Store) {
 			if b.keepEvidence(r) != nil {
 				b.rememberRevocation(r) // WIR-021: remember verified revocations even when the store is full
 			}
-			h.changing = true
+			mark()
 			continue
 		}
 		if n := sequence(r, "sequence"); n >= gap || b.keepEvidence(r) != nil {
@@ -500,7 +505,7 @@ func (b *batch) learn(id string, s *wwap.Store) {
 				h.commit(&change{Floor: map[string]int64{id: n}}, nil, false) // WIR-021: the state before it is over
 			}
 		}
-		h.changing = true
+		mark()
 		if id == h.self && !b.own { // MSH-064, for a key change
 			was := h.changing
 			h.changing = true
@@ -513,6 +518,7 @@ func (b *batch) learn(id string, s *wwap.Store) {
 	}
 	if s.Ended(id) && h.parties[id] != nil && !h.parties[id].ended {
 		h.commit(&change{Ended: map[string]int64{id: h.parties[id].floor}}, nil, false)
+		mark()
 		news = true
 	}
 	if news {
@@ -569,16 +575,14 @@ func (b *batch) rememberRevocation(r *wwap.Record) {
 }
 
 // renewRights looks again at the records of an identity after a change of its
-// evidence (MSH-007). No signature is checked again.
+// evidence (MSH-007). No signature is checked again. The caller marks the change when it has stored something.
 func (h *Holder) renewRights(id string, s *wwap.Store, now time.Time) {
 	p := h.parties[id]
 	if p == nil {
 		return
 	}
-	was := h.changing
-	h.changing = true // what changed the rights is kept already
 	if OfferTestHook != nil {
-		OfferTestHook("rights", nil, true)
+		OfferTestHook("rights", nil, h.changing)
 	}
 	news, right := map[string]time.Time{}, s.Rights(id, now)
 	for _, l := range p.rest {
@@ -597,7 +601,6 @@ func (h *Holder) renewRights(id string, s *wwap.Store, now time.Time) {
 	if len(news) > 0 {
 		h.commit(&change{Right: news}, nil, false)
 	}
-	h.changing = was
 }
 
 func issuerOf(r *wwap.Record) string {

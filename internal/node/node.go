@@ -264,7 +264,10 @@ func Open(cfg Config) (*Node, error) {
 	n.goOn(stored.Young, last, now)
 	n.loadForeign(stored.Foreign, now)
 	n.table.IntakeRecords, n.table.EveryPath, n.table.Usable = rules.record, rules.every, n.usable
-	n.table.Now, n.hold.Now, n.covers.Now, n.client.now = cfg.Final, cfg.Final, cfg.Final, cfg.Final
+	n.hold.Now, n.covers.Now, n.client.now = cfg.Final, cfg.Final, cfg.Final
+	if cfg.Final {
+		n.table.UseNow()
+	}
 	if rules.now {
 		n.hurry = make(chan struct{}, 1)
 	}

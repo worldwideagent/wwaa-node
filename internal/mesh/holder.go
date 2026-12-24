@@ -213,6 +213,7 @@ type Holder struct {
 	copyFrom, copyStep int64                    // a smaller file is never written again, and bytes that one change copies at least
 	drawn              func(slot string) uint64 // a test gives its own draw
 	changing           bool                     // a store change has begun
+	begun              int                      // how many changes have begun since the start
 }
 
 // sender counts what came from one address group.
@@ -340,6 +341,7 @@ func (h *Holder) Ahead() *wwap.Record { return h.ahead }
 func (h *Holder) commit(c *change, payload []byte, isObject bool) error {
 	was := h.changing
 	h.changing = true
+	h.begun++
 	cur, next, err := h.log.write(c, payload, isObject)
 	if err == nil {
 		h.apply(c, cur, next)

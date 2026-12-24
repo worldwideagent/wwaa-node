@@ -135,6 +135,23 @@ func NewTable(self, mesh string, own *Region, rnd *rand.Rand) *Table {
 	return t
 }
 
+// UseNow switches to the present rules. A contact without a region then stands in the list of the own region, also one that
+// was read from the disk before.
+func (t *Table) UseNow() {
+	t.Now = true
+	bare := t.places[bareList]
+	if bare == nil {
+		return
+	}
+	delete(t.places, bareList)
+	if t.places[ownList] == nil {
+		t.places[ownList] = &placeList{groups: map[string]int{}}
+	}
+	for _, c := range bare.contacts {
+		t.places[ownList].add(c)
+	}
+}
+
 func (t *Table) clear(own *Region) {
 	t.own = copyRegion(own)
 	t.contacts, t.places, t.groups, t.aged = map[string]*Contact{}, map[int]*placeList{}, map[string]int{}, nil
@@ -223,6 +240,9 @@ func (t *Table) size(list int) int {
 		return neighbourPlaces
 	}
 }
+
+// SameList tells whether contacts with these two regions stand in the same list.
+func (t *Table) SameList(a, b *Region) bool { return t.listOf(a) == t.listOf(b) }
 
 // limited tells whether this node applies the group limit (section 2).
 func (t *Table) limited() bool { return len(t.groups) >= groupsForLimit }
@@ -789,6 +809,12 @@ func (t *Table) settle(c, old *Contact) bool {
 			t.put(list, held) // the same place, whatever the group limit says now
 			return true
 		}
+		t.groups[held.Group]++ // it is still a contact while it looks for another place
+		defer func() {
+			if t.groups[held.Group]--; t.groups[held.Group] <= 0 {
+				delete(t.groups, held.Group)
+			}
+		}()
 	}
 	if t.place(c) {
 		t.former.remove(c.ID)
