@@ -4,7 +4,7 @@ This guide explains how to set up, run, check, update, and remove a `wwaa-node` 
 
 ## Requirements
 
-- Linux or macOS, with IPv4 or IPv6. Version 0.1.0 does not support Windows.
+- Linux or macOS, with IPv4 or IPv6. Version 0.1.1 does not support Windows.
 - Go 1.27 to build from source (standard library only), or a container runtime for [Dockerfile](Dockerfile).
 - Disk space for the record store. Default limits in `config.json` are 100,000 records, 2 GiB (`2,147,483,648` bytes) of canonical record data (plan for at least 5 GiB of free disk space because the append-only journal `records.jsonl` can grow past twice that size during cleanup), and 20 requests per second per address for each operation (`find`, `get`, and `put`, with a 10-second burst; signed `find` requests are limited to 1 every 10 seconds).
 - A system clock within 5 minutes of universal time (UTC).
@@ -19,7 +19,7 @@ wwaa-node init -data DIR -listen IP:PORT [-address https://HOST:PORT]... [-mesh 
 
 `init` prints what the node will do, use, and reveal. It stops unless you type `yes` or pass `-yes`. It refuses a folder that already has `self.json` or any key file. It prepares all files in a temporary folder, syncs them, and moves them into place together. If `init` fails, it leaves nothing behind, so you can run `init` again. The same holds after a power cut during `init`: the next `init` removes the unfinished parts.
 
-Without `-mesh` or `-join`, `init` starts a new private mesh with a random 32-character hexadecimal name. You cannot pass both `-mesh` and `-join`. With `-join FILE`, it reads the mesh name and first peers from a card or a pack that contains a card. Version 0.1.0 refuses the mesh name `public` because it follows a draft.
+Without `-mesh` or `-join`, `init` starts a new private mesh with a random 32-character hexadecimal name. You cannot pass both `-mesh` and `-join`. With `-join FILE`, it reads the mesh name and first peers from a card or a pack that contains a card. Version 0.1.1 refuses the mesh name `public` because it follows a draft.
 
 ## Move the two identity keys away
 

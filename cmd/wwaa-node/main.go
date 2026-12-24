@@ -15,7 +15,7 @@ import (
 	"github.com/worldwideagent/wwaa-node/internal/node"
 )
 
-const version = "0.1.0"
+const version = "0.1.1"
 const coreDraftDigest = "shake256-512:c320c76bf597e0a7c8a6ff7138366501a74c58fb387b612042742295f701536fb1f3b3c857faa11852d35b3476c37d498dfa346ad3331027c85723fbc640884d"
 const meshDraftDigest = "shake256-512:0676ffc1d8441d04ea34e072a93e0fde51d6a21e853356907d7bee640fddc2b0194912177f1b5245fc110d82608a260022673476ec4e699608dc825579182abb"
 

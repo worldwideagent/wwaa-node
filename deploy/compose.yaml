@@ -38,7 +38,7 @@
 #   - FEW_NETWORKS (pinned contacts from the last 24 hours lie in fewer than 3 address groups)
 #   - SINGLE_SOURCE (all contacts came from one introduction card)
 #   - NOT_FINDABLE (fewer than 3 covering nodes returned its own record in the last 24 hours)
-# All features included in version 0.1.0 work in "linked", though health checks
+# All features included in version 0.1.1 work in "linked", though health checks
 # have not all passed. The group limit of 2 nodes per group does not apply while
 # contacts lie in fewer than 8 groups.
 
