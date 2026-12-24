@@ -13,9 +13,12 @@ type Address struct {
 	Address string `json:"address"`
 }
 
+// RelayBinding is the binding of a node that is reached through a relay. The address is that of the relay.
+const RelayBinding = "urn:wwap:relay:1"
+
 // schemes of the bindings of MSH-057 whose address names a host.
 var schemes = map[string]string{
-	"https": "https://", "https-quic": "https://",
+	"https": "https://", "https-quic": "https://", RelayBinding: "https://",
 	"frame-websocket": "wss://", "frame-stream": "tls://",
 }
 
@@ -122,6 +125,15 @@ func HostSpan(ip netip.Addr) string {
 		return ip.String()
 	}
 	return netip.PrefixFrom(ip, 64).Masked().String()
+}
+
+// AttemptKey is the address under which attempts at a node are counted (MSH-028). Behind a relay the node belongs to it,
+// or one node that is off would close the relay for all others there.
+func AttemptKey(a Address, id string) string {
+	if a.Binding == RelayBinding {
+		return a.Address + " " + id
+	}
+	return a.Address
 }
 
 // insideNets are the private and shared ranges of the last row of MSH-028.

@@ -635,6 +635,40 @@ func (s *Store) Verify(r *Record, signer string, now time.Time) (*Signer, error)
 	return nil, idErr
 }
 
+// VerifyRaw checks one signature over p under the newest key state: by an identity key, when one signature is enough for the
+// identity, or by a working key with a delegation for purpose.
+func (s *Store) VerifyRaw(signer, purpose string, p, sig []byte, now time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	id := s.ids[signer]
+	switch {
+	case id != nil && id.ended:
+		return errEnded
+	case id == nil || len(id.chain) == 0:
+		return fail(BindingMismatch, "no identity records for the signer")
+	}
+	seq := len(id.chain) - 1
+	if id.fork != nil && seq >= id.fork.Sequence {
+		return fail(IdentityForked, "identity is forked at sequence %d", id.fork.Sequence)
+	}
+	var err error = fail(SignatureInvalid, "the signature is not enough for this identity")
+	idKeys, working, all := id.keysAt(seq)
+	for kid, k := range all {
+		if !s.Policy.accepts(k.suite, now) || !s.Policy.verify(k.suite, k.pk, p, sig) {
+			continue
+		}
+		if _, ok := idKeys[kid]; ok && id.chain[seq].Int("threshold") <= 1 {
+			return nil
+		}
+		for _, d := range working[kid] {
+			if err = id.inForce(d, seq, now, purpose); err == nil {
+				return nil
+			}
+		}
+	}
+	return err
+}
+
 // keysAt gives the identity keys at a sequence, the working keys with their
 // delegations, and both together.
 func (id *identity) keysAt(seq int) (idKeys keySet, working map[string][]*Record, all keySet) {

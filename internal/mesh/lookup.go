@@ -102,6 +102,7 @@ type question struct {
 	namedNode
 	path   *lookupPath
 	covers bool
+	relay  bool // reached through a relay, so it adds no address group (MSH-027)
 }
 
 // NewLookup starts up to 8 paths, one for each contact in starts. ref are the
@@ -416,6 +417,13 @@ func (l *Lookup) Reached(id, group string) {
 	q.group = group
 }
 
+// OverRelay records that the connection to an asked node went through a relay.
+func (l *Lookup) OverRelay(id string) {
+	if q := l.asked[id]; q != nil {
+		q.relay = true
+	}
+}
+
 // Take records an answer and uses the region written in it, including none (MSH-033).
 // Answer leaves a nil region as the one under which the node was named.
 func (l *Lookup) Take(id string, covers bool, region *Region, near []Peer, best uint64, found int) {
@@ -482,8 +490,9 @@ func (l *Lookup) covering() (n int, groups map[string]bool) {
 	groups = map[string]bool{}
 	for _, q := range l.answered {
 		if q.covers && q.level == fittingLevel {
-			n++
-			groups[q.group] = true
+			if n++; !q.relay {
+				groups[q.group] = true
+			}
 		}
 	}
 	return n, groups
@@ -591,15 +600,16 @@ func (p *Placing) Next() (Peer, bool) {
 	for len(p.left) > 0 {
 		q := p.left[0]
 		p.left = p.left[1:]
-		if p.kept < copiesWanted || len(p.groups) < copyGroups && !p.groups[q.group] && q.Region != nil && q.Region.Contains(p.target) {
+		if p.kept < copiesWanted || !q.relay && len(p.groups) < copyGroups && !p.groups[q.group] && q.Region != nil && q.Region.Contains(p.target) {
 			return q.Peer, true
 		}
 	}
 	return Peer{}, false
 }
 
-// Kept records that a node, whose address group is given, has kept the record.
+// Kept records that a node has kept the record. group is its address group, or "" when it was reached through a relay.
 func (p *Placing) Kept(group string) {
-	p.kept++
-	p.groups[group] = true
+	if p.kept++; group != "" {
+		p.groups[group] = true
+	}
 }

@@ -35,7 +35,9 @@ func Check(i int, own Region, contacts []*Contact, candidatesLeft bool, low int)
 func CountIn(n Region, ref int, contacts []*Contact) int {
 	all, in := map[string]bool{}, map[string]int{}
 	for _, c := range contacts {
-		all[c.Group] = true
+		if c.Used.Binding != RelayBinding {
+			all[c.Group] = true
+		}
 		if c.Region != nil && (n.Contains(*c.Region) || Fits(c.Region, n, ref)) {
 			in[c.Group]++
 		}

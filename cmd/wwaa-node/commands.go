@@ -88,10 +88,17 @@ func printStatus(out io.Writer, s map[string]any) {
 	fmt.Fprintf(out, "Identity: %v\n", s["id"])
 	fmt.Fprintf(out, "Region: %v\n", s["region"])
 	fmt.Fprintf(out, "Delegation ends: %v\n", s["delegation_ends"])
+	relays, _ := s["reservations"].([]any)
 	if s["publishes_address"] == true {
 		fmt.Fprintf(out, "Published addresses: %s\n", inWords(s["addresses"]))
-	} else {
+	} else if len(relays) == 0 {
 		fmt.Fprintln(out, "No address is published. This node takes part as a client and helps nobody to find it.")
+	}
+	eachObject(s["reservations"], func(x map[string]any) {
+		fmt.Fprintf(out, "Others reach this node through the relay %v, for now until %v\n", x["address"], x["until"])
+	})
+	if s["relay"] != nil {
+		fmt.Fprintf(out, "This node is a relay: %s\n", inWords(s["relay"]))
 	}
 	if s["somebody_reached"] == true {
 		fmt.Fprintf(out, "Somebody reached this node: yes (last at %v)\n", s["reached"])

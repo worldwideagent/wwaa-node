@@ -28,6 +28,8 @@ type FileConfig struct {
 	MaxRecords         int      `json:"max_records"`
 	MaxBytes           int64    `json:"max_bytes"`
 	QuestionsPerSecond float64  `json:"questions_per_second"`
+	Relay              bool     `json:"relay,omitempty"`     // others may be reached through this node
+	UseRelay           bool     `json:"use_relay,omitempty"` // this node may be reached through relays, and reaches others there
 }
 
 func SaveConfig(dir string, c FileConfig) error {
@@ -65,7 +67,7 @@ func LoadConfig(dir string) (FileConfig, error) {
 func (c FileConfig) NodeConfig(dir string, events bool, out io.Writer) Config {
 	return Config{Name: c.Name, Mesh: c.Mesh, Dir: dir, Listen: c.Listen, Addresses: c.Addresses, Suite: "slh-dsa-shake-128s",
 		Final: true, Real: true, BootWait: true, Speed: 1, Unlisted: len(c.Addresses) == 0, // nobody can reach it, so nobody has to find it (MSH-008)
-		Rate: c.QuestionsPerSecond, MaxRecords: c.MaxRecords, MaxBytes: c.MaxBytes,
+		Rate: c.QuestionsPerSecond, MaxRecords: c.MaxRecords, MaxBytes: c.MaxBytes, Relay: c.Relay, UseRelay: c.UseRelay,
 		Hedge: 300, Events: events, Out: out}
 }
 

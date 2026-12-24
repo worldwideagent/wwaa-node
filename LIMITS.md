@@ -14,10 +14,12 @@ This page states plainly what this program cannot do, what it does not include y
 ## What this version does not implement
 
 - **Missing mesh roles:** `directory` (searching all records with filters), `mailbox` (holding messages for offline nodes), `keeper` (storing shared files and ledgers), and `witness` (recording events for others) are not active in `wwaa-node` 0.1.2.
-- **Missing discovery and carriers:** local network discovery (multicast DNS) and other ways to carry records (such as DNS, radio, relays, or Bundle Protocol) are not included.
+- **Missing discovery and carriers:** local network discovery (multicast DNS) and other ways to carry records (such as DNS, radio, or Bundle Protocol) are not included.
 - **No ledger or payments:** the KNC payment ledger and paid exchanges are not part of this program.
 - **No Windows:** version 0.1.2 runs on Linux and macOS.
 - **Single transport:** nodes speak HTTPS over TCP with TLS 1.3 only. Alternative transports (QUIC, WebSocket, and direct TLS frame streams) are not active.
+- **Relays are new and off by default.** They were tested on one computer only, never with real home routers. Only nodes with `use_relay` can call a node behind a relay; for all others, older versions included, it has no address. All bytes pass through the relay, because there is no way yet to open a direct connection between two routers.
+- **Relays have limits.** One connection through a relay ends after 120 seconds or 2 MiB in one direction, so larger objects do not pass. A relay keeps places for 128 nodes (8 for each address) and passes on 64 connections at once (16 for each node, 4 for each caller's address). A node uses at most two relays, and finds them only among the contacts that it reaches directly. When both stop, nobody reaches it until another contact gives it a place.
 
 ## What the protocol and program cannot stop
 
@@ -30,6 +32,7 @@ This page states plainly what this program cannot do, what it does not include y
 - **Loss of all copies.** A record stays available only while at least one honest node storing it, or the node that created it, still keeps a copy.
 - **Flooding one node.** Rate limits and store limits (default 100,000 records, 2 GiB of canonical record data, 4 MiB per HTTPS message with at most 1 MiB of records in one `put`, 20 requests per second per address for each operation, at most 256 open long-poll waits with 64 per address group and 8 per address, and at most 4,096 scheduled records of others) are meant to limit disk and memory use, but this code is not audited, journal cleanup can use more than twice the configured byte limit on disk, and a flood can still make a target node unusable.
 - **Traffic visibility.** The node does not hide IP addresses, connection times, or message sizes. Nodes responsible for a lookup key (such as a topic or node ID) learn what key was searched for.
+- **What a relay sees and can do.** A relay cannot read or change what passes through it unnoticed. It sees the IP addresses of both sides, the identity of the node behind it, times, and sizes. It can refuse, slow down, or end connections, and callers and nodes cannot prove that it did.
 - **Captured servers and forced keys.** Someone who takes control of a running server can read its files and use its working key until that key expires (up to 390 days). The draft protocol defines a key revocation record, but version 0.1.2 has no command to create one. Nothing here protects against a compromised device or a person forced to hand over keys.
 - **Program errors outside foreign input.** The node survives a program error only while it handles a record, an answer or a pack from somebody else. An error in its own timed work, too little memory or an endless loop still ends or stops it. A service that starts it again helps against the first two only.
 - **Truth of signed records.** A valid signature proves which identity signed a record. It does not prove that a listing or claim is honest or true.

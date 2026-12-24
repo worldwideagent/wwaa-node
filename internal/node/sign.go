@@ -58,6 +58,11 @@ func (n *Node) signRecords() (err error) {
 		n.stated = n.listen
 		n.changed.Store(true)
 	}
+	if left := n.relayWait(); left > 0 {
+		n.renew = now.Add(left)
+		n.mu.Unlock()
+		return nil
+	}
 	at := n.ownLocators()
 	var region any = n.table.Own().String()
 	if n.choosing { // a new node has no region yet. /0 would count in the reference bits of others
@@ -65,6 +70,7 @@ func (n *Node) signRecords() (err error) {
 	}
 	list := []obj{{"type": "wwap.node", "mesh": n.cfg.Mesh, "at": at, "region": region, "listed": !n.cfg.Unlisted, "roles": []any{}, "profiles": []any{},
 		"log_days": int64(0), "place": nil, "withdrawn": false}}
+	n.addRelays(list[0])
 	if !n.cfg.Real && !n.gone[labListing] {
 		list = append(list, n.listing(labListing, labTopic+n.cfg.Name, n.cfg.Name))
 	}
