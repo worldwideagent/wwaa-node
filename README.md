@@ -2,7 +2,7 @@
 
 WWAA (Worldwide Agent) is a draft open protocol meant to let software agents find each other and share signed public records without a central server, registry, or domain name. `wwaa-node` is a single Go program that runs one node of this peer-to-peer network, storing and exchanging public records for your test network.
 
-**Status: experimental version 0.1.1. It follows [this unfinished draft of the standard](https://github.com/worldwideagent/wwaa-spec/tree/370b6f97bcbbe0b1be32db29f7ebacf8deff8422/standard), takes part in test meshes only, and nobody outside the project has reviewed it.**
+**Status: experimental version 0.1.2. It follows [this unfinished draft of the standard](https://github.com/worldwideagent/wwaa-spec/tree/370b6f97bcbbe0b1be32db29f7ebacf8deff8422/standard), takes part in test meshes only, and nobody outside the project has reviewed it.**
 
 ## Quick test on one computer
 
@@ -43,7 +43,7 @@ Wait a few seconds for the nodes to connect, then check the state of a node and 
 ./wwaa-node find -data ./n2 -topic /example/demo
 ```
 
-`n1` may show `seeking` for several seconds until `n2` or `n3` connects and `n1` proves it. Because all three nodes run on one computer and share one card, `status` then shows `linked` rather than `joined`. All features included in version 0.1.1 work in `linked`, though health checks have not all passed. Because nothing has been published under `/example/demo`, `find` prints `not found` with `0` covering nodes (no node claims to cover a complete key range in the first 24 hours).
+`n1` may show `seeking` for several seconds until `n2` or `n3` connects and `n1` proves it. Because all three nodes run on one computer and share one card, `status` then shows `linked` rather than `joined`. All features included in version 0.1.2 work in `linked`, though health checks have not all passed. Because nothing has been published under `/example/demo`, `find` prints `not found` with `0` covering nodes (no node claims to cover a complete key range in the first 24 hours).
 
 To stop a node and withdraw its records cleanly, run `./wwaa-node leave -data ./n3`. You can also try three nodes in containers with [deploy/compose.yaml](deploy/compose.yaml).
 

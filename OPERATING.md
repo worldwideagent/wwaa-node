@@ -4,7 +4,7 @@ This guide explains how to set up, run, check, update, and remove a `wwaa-node` 
 
 ## Requirements
 
-- Linux or macOS, with IPv4 or IPv6. Version 0.1.1 does not support Windows.
+- Linux or macOS, with IPv4 or IPv6. Version 0.1.2 does not support Windows.
 - Go 1.27 to build from source (standard library only), or a container runtime for [Dockerfile](Dockerfile).
 - Disk space for the record store. Default limits in `config.json` are 100,000 records, 2 GiB (`2,147,483,648` bytes) of canonical record data (plan for at least 5 GiB of free disk space because the append-only journal `records.jsonl` can grow past twice that size during cleanup), and 20 requests per second per address for each operation (`find`, `get`, and `put`, with a 10-second burst; signed `find` requests are limited to 1 every 10 seconds).
 - A system clock within 5 minutes of universal time (UTC).
@@ -21,7 +21,7 @@ wwaa-node init -data DIR -listen IP:PORT [-address https://HOST:PORT]... [-mesh 
 
 The path of the data folder must be short, because the system limits the path of the control socket in it. `DIR/control.sock` can have 107 bytes on Linux and 103 on macOS. `init` refuses a longer one.
 
-Without `-mesh` or `-join`, `init` starts a new private mesh with a random 32-character hexadecimal name. You cannot pass both `-mesh` and `-join`. With `-join FILE`, it reads the mesh name and first peers from a card or a pack that contains a card. Version 0.1.1 refuses the mesh name `public` because it follows a draft.
+Without `-mesh` or `-join`, `init` starts a new private mesh with a random 32-character hexadecimal name. You cannot pass both `-mesh` and `-join`. With `-join FILE`, it reads the mesh name and first peers from a card or a pack that contains a card. Version 0.1.2 refuses the mesh name `public` because it follows a draft.
 
 ## Move the two identity keys away
 
@@ -75,7 +75,7 @@ If a node starts from an old backup or a second copy runs elsewhere, it will see
 
 If `node.json` exists and is damaged or unreadable, the node refuses to start. Restore `node.json` from a backup, or move it away and join again with a card. If `node.json` is missing while `records.jsonl` already holds records of this node, the node treats the clock as in doubt until you run `confirm-clock`.
 
-The node ends itself when its program fails in the middle of a change of the record store. The log then says "Stopping because the store in DIR may be half changed", with your folder for DIR, and its last line begins with "foreign panic:". With `-events` the first of these lines is the event `foreign_panic`. The unfinished change is not used again. The systemd service starts the node after 10 seconds, and starting it by hand is safe too. If it ends again and again, stop it, keep a copy of the folder and report the two lines. Then restore `records.jsonl` from a backup, or move it away and join again with a card.
+The node ends itself when its program fails in the middle of a change of the record store. The log then says "Stopping because the store in DIR may be half changed", with your folder for DIR, and its last line contains "foreign panic:". With `-events` the first of these lines is the event `foreign_panic`. The unfinished change is not used again. The systemd service starts the node after 10 seconds, and starting it by hand is safe too. If it ends again and again, stop it, keep a copy of the folder and report the two lines. Then restore `records.jsonl` from a backup, or move it away and join again with a card.
 
 ## Wrong clock
 

@@ -36,6 +36,7 @@ func TestNodeListed(t *testing.T) {
 	if w.Obj["withdrawn"] != true || w.Obj["listed"] != true || w.Obj["region"] != nil || len(w.Arr("at")) != 0 {
 		t.Fatalf("withdrawal listed %v region %v at %v withdrawn %v", w.Obj["listed"], w.Obj["region"], w.Arr("at"), w.Obj["withdrawn"])
 	}
+	ownOf(n, "wwap.node").keys[0].known["a node"] = true // without it the withdrawal stays: TestTheUnlistedRecordIsDueAfterItsWait
 	n.clock.offset.Store(int64((newAddress + time.Minute) / time.Millisecond))
 	if err := n.signRecords(); err != nil {
 		t.Fatal(err)

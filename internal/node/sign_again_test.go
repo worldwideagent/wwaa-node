@@ -102,6 +102,7 @@ func TestAFailedSignatureIsTriedAgain(t *testing.T) {
 }
 
 // The unlisted record follows 600 seconds after the withdrawal of the public one, without another reason to sign.
+// It waits longer while no other node has the withdrawal, because the unlisted record takes its place.
 func TestTheUnlistedRecordIsDueAfterItsWait(t *testing.T) {
 	n := signedOnce(t)
 	n.cfg.Unlisted = true
@@ -111,7 +112,20 @@ func TestTheUnlistedRecordIsDueAfterItsWait(t *testing.T) {
 	if n.signDue() {
 		t.Fatal("it is due before its time")
 	}
-	n.clock.offset.Store((newAddress + 2*time.Second).Milliseconds())
+	for i := 1; i <= 3; i++ {
+		n.clock.offset.Store((time.Duration(i) * (newAddress + 2*time.Second)).Milliseconds())
+		if !n.signDue() {
+			t.Fatalf("round %d: the node looks again at %v", i, n.renew)
+		}
+		if err := n.signRecords(); err != nil {
+			t.Fatal(err)
+		}
+		if o := ownOf(n, "wwap.node"); o.rec.Obj["withdrawn"] != true || n.signDue() {
+			t.Fatalf("round %d: withdrawn %v although nobody has it, due at once %v", i, o.rec.Obj["withdrawn"], n.signDue())
+		}
+	}
+	ownOf(n, "wwap.node").keys[0].known["a node"] = true
+	n.clock.offset.Store((4 * (newAddress + 2*time.Second)).Milliseconds())
 	if !n.signDue() {
 		t.Fatalf("the unlisted record waits until %v", n.renew)
 	}

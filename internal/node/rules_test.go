@@ -342,6 +342,8 @@ func TestOnlyTheOwnRegionCounts(t *testing.T) {
 	own := *a.table.Own()
 	own.Bits = 2
 	a.setRegion(own, "test")
+	a.mu.Lock() // the node publishes its new record meanwhile
+	defer a.mu.Unlock()
 	now, inside := a.clock.Now(), 0
 	all := a.hold.Records(now)
 	for _, r := range all {

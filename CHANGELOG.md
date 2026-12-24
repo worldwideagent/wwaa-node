@@ -1,6 +1,6 @@
 # Changes
 
-## Not released yet
+## 0.1.2
 
 - **First offer.** A new node offers its first record to the contacts it already has before it looks up the key. Before, the lookup could use up what one action may move, and the offers had to wait for the next turn.
 - **Region of a new node.** The size of the region now follows from all nodes that the new node knows after its first lookup, not only from its few contacts.
@@ -11,8 +11,8 @@
 - **Leaving early.** A node that is told to leave before it has chosen its region no longer hangs.
 - **Clock doubts.** A region or address that changes while the node must not sign gets into its record as soon as it may sign again. Before, this could wait for the next renewal.
 - **Start after a contact without a region.** A node that was stopped while it knew a contact without a region ended with an error at the next start as soon as that contact was proven again. Versions 0.1.0 and 0.1.1 have this fault.
-- **Own record.** When signing or storing the own record fails, for example because the disk is full, the node tries again after 10 minutes. Before, it waited for the next renewal, several weeks later. An unlisted record that has to wait 10 minutes after the withdrawal of the public one is now signed at that time. Before, it waited for the next start.
-- A node that is killed right after it chose or changed its region keeps the new one.
+- **Own record.** When signing or storing the own record fails, for example because the disk is full, the node tries again after 10 minutes. Before, it waited for the next renewal, several weeks later. An unlisted record that has to wait 10 minutes after the withdrawal of the public one is now signed at that time, or later, once another node has the withdrawal. Before, it waited for the next start.
+- A node that is killed about a second after it chose or changed its region, or later, keeps the new one. Before, it could take up to 15 seconds.
 - **Containers.** The example `deploy/compose.yaml` starts a node again when it ended with an error, as the systemd service does.
 
 The first two differ from the draft of the standard that the README links to. They are meant for its next edition.

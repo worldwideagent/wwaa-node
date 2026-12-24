@@ -104,6 +104,8 @@ func (n *Node) signRecords() (err error) {
 				switch {
 				case cur.Obj["withdrawn"] == true && now.Sub(cur.Time("issued_at")) < newAddress:
 					hold, again = true, cur.Time("issued_at").Add(newAddress)
+				case cur.Obj["withdrawn"] == true && n.unheard(cur): // others may still show the public record
+					hold, again = true, now.Add(newAddress)
 				case cur.Obj["withdrawn"] == true:
 				case may != nil:
 					hold = true
@@ -132,6 +134,18 @@ func (n *Node) signRecords() (err error) {
 		}
 	}
 	return may
+}
+
+// unheard tells whether this run publishes an own record of which it knows no copy at another node yet.
+func (n *Node) unheard(r *wwap.Record) bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	for _, o := range n.records {
+		if !o.foreign && o.rec.Digest() == r.Digest() {
+			return !slices.ContainsFunc(o.keys, func(k *ownKey) bool { return len(k.known) > 0 })
+		}
+	}
+	return false
 }
 
 // withdrawPublicNode signs the withdrawal of the public node record. listed stays true (MSH-008).
