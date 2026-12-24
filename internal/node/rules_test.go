@@ -198,6 +198,7 @@ func TestANewNodePublishes(t *testing.T) {
 	other.Speed = c.Speed // every node of a run has one clock
 	a := start(t, other)
 	defer a.kill()
+	eventually(t, "the other one listens", 20*time.Second, func() bool { return len(events(a.log, "listening")) > 0 })
 	c.Peers = []string{a.cfg.Listen}
 	b := start(t, c)
 	eventually(t, "its first actions", 20*time.Second, func() bool { return len(events(b.log, "action")) >= 10 })

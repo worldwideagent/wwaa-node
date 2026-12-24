@@ -363,6 +363,13 @@ func (n *Node) publishKey(ctx context.Context, o *own, k *ownKey, fresh bool) (o
 	}) || !n.meetOthers(ctx, r) {
 		return false
 	}
+	if k.Kind == "id" && k.Value == n.self.ID && n.choose(r.look.l) {
+		if next, id := n.nowSays(o, k, r); next != nil {
+			defer func() { n.mu.Lock(); id.busy = false; n.mu.Unlock() }()
+			o, k = next, id
+		}
+		n.publishSoon()
+	}
 	if r.placing == nil && n.enough(o, k, r) {
 		return true
 	}
@@ -410,6 +417,44 @@ func (n *Node) publishKey(ctx context.Context, o *own, k *ownKey, fresh bool) (o
 		}
 	}
 	return false
+}
+
+// choose gives a new node its region after the first lookup of its own id key that brought an answer (MSH-038), and tells
+// whether that is another one than /0, which it has stated until now. Then its node record has a new revision.
+func (n *Node) choose(l *mesh.Lookup) bool {
+	n.mu.Lock()
+	if !n.choosing {
+		n.mu.Unlock()
+		return false
+	}
+	r, ok := n.table.ChooseRegion(l)
+	n.choosing = !ok
+	n.mu.Unlock()
+	if !ok || r.Bits == 0 {
+		return false
+	}
+	n.takeRegion(r, "chosen")
+	return n.signRecords() == nil
+}
+
+// nowSays gives the new revision of the own node record and its id key, when o is that record. The lookup goes on for it,
+// and nobody holds it yet.
+func (n *Node) nowSays(o *own, k *ownKey, r *round) (*own, *ownKey) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	for _, next := range n.records {
+		if next == o || mesh.SlotOf(next.rec) != mesh.SlotOf(o.rec) {
+			continue
+		}
+		for _, id := range next.keys {
+			if id.ListKey == k.ListKey {
+				next.done, id.busy, id.round, r.holders = true, true, r, map[string]string{}
+				n.slotUsed(next, n.clock.Now())
+				return next, id
+			}
+		}
+	}
+	return nil, nil
 }
 
 // enough looks at the end of the lookup how many copies there are, and tells whether that is all. With -offer few it

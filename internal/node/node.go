@@ -105,6 +105,7 @@ type Node struct {
 	young        []time.Time          // the instants of the actions while the node was new
 	again        bool                 // it runs again within an hour, and -again timer is set
 	nowDone      bool                 // -quick ,now has used its one immediate publish
+	choosing     bool                 // the node is new and has not chosen its region yet (MSH-038)
 	nowRush      bool                 // the next action is that publish
 	hurry        chan struct{}        // wakes the timer wait for that one action; nil without ,now
 	noted        map[string]bool      // first_contact, first_offer, first_kept already written this start
@@ -163,6 +164,7 @@ type stateFile struct {
 	Gone     map[string]bool      `json:"gone"`
 	Heard    map[string]time.Time `json:"heard"` // node: when it last answered, for the lab
 	Young    []time.Time          `json:"young,omitempty"`
+	Choosing bool                 `json:"choosing,omitempty"` // the node is new and has not chosen its region yet
 
 	// With -waits long. The known copies, the refusals and all waits stay when the node ends (MSH-036).
 	Findable map[string]foundable `json:"findable,omitempty"`
@@ -315,6 +317,7 @@ func (n *Node) load(f stateFile, hasState bool, now time.Time) error {
 			return fmt.Errorf("%s cannot be understood (an entry is empty); restore it from a backup, or move it away and join again with a card", n.file())
 		}
 		n.table, n.covers, n.timer, n.checks, n.moved, n.stated = t, f.Covers, f.Timer, f.Checks, f.Moved, f.Stated
+		n.choosing = f.Choosing && n.cfg.Final
 		if n.rules.long {
 			n.regions, n.formerAt, n.findable = f.Regions, f.FormerAt, f.Findable
 			maps.Copy(n.copies, f.Copies)
@@ -338,7 +341,9 @@ func (n *Node) load(f stateFile, hasState bool, now time.Time) error {
 		return nil
 	}
 	// MSH-038: a new node knows fewer than 32 nodes and takes the whole space.
+	// It states that until it has chosen, after the first lookup of its own id key that brought an answer.
 	own := mesh.FirstRegion(0, 0, n.rnd)
+	n.choosing = n.cfg.Final
 	n.table = mesh.NewTable(n.self.ID, n.cfg.Mesh, &own, n.rnd)
 	n.covers = mesh.NewCovers(&own, now)
 	return nil
@@ -364,7 +369,7 @@ func (n *Node) save() error {
 	var b []byte
 	if err == nil {
 		f := stateFile{Table: t, Covers: n.covers, Timer: n.timer, Checks: n.checks, Guard: n.guard, Info: n.info, Hands: n.hands, ReadBack: n.readBack,
-			Moved: n.moved, Reached: n.reached, Stated: n.stated, Second: n.second, Hosts: n.hosts, Gone: n.gone, Heard: n.outside.heardUntil(now), Young: n.young,
+			Moved: n.moved, Reached: n.reached, Stated: n.stated, Second: n.second, Hosts: n.hosts, Gone: n.gone, Heard: n.outside.heardUntil(now), Young: n.young, Choosing: n.choosing,
 			Foreign: n.foreignNamesLocked()}
 		if n.rules.long {
 			f.Findable, f.Copies, f.Regions, f.FormerAt = n.findableNow(), n.copies, n.regions, n.formerAt

@@ -948,7 +948,8 @@ func (n *Node) narrow() {
 	}
 }
 
-func (n *Node) setRegion(r mesh.Region, why string) {
+// takeRegion changes the own region everywhere but in the own node record.
+func (n *Node) takeRegion(r mesh.Region, why string) {
 	n.mu.Lock()
 	n.places("region", "", n.clock.Now(), func() { n.table.SetRegion(&r) })
 	n.covers.SetRegion(&r, n.clock.Now())
@@ -958,6 +959,10 @@ func (n *Node) setRegion(r mesh.Region, why string) {
 	}
 	n.mu.Unlock()
 	n.log("region", obj{"region": r.String(), "why": why})
+}
+
+func (n *Node) setRegion(r mesh.Region, why string) {
+	n.takeRegion(r, why)
 	if err := n.signRecords(); err != nil {
 		n.fail("SIGN", err)
 		return

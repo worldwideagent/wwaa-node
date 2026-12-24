@@ -116,6 +116,29 @@ func firstRegion(known, ref int, drawn Key) Region {
 	return OfKey(drawn).First(ref)
 }
 
+// ChooseRegion is the choice of a new node after the first lookup of its own id key that brought an answer (MSH-038). It
+// counts the contacts, the candidates and all nodes that this lookup asked or heard of. The reference bits are those of a
+// node without a region: the lower median of its contacts. ok is false while nobody has answered.
+func (t *Table) ChooseRegion(l *Lookup) (r Region, ok bool) {
+	if len(l.Answerers()) == 0 {
+		return r, false
+	}
+	known, regions := map[string]bool{}, []*Region{}
+	for _, c := range t.contacts {
+		known[c.ID], regions = true, append(regions, c.Region)
+	}
+	for _, c := range t.candidates {
+		known[c.ID] = true
+	}
+	for id := range l.asked {
+		known[id] = true
+	}
+	l.anyNamed(func(n namedNode) bool { known[n.ID] = true; return false })
+	delete(known, "") // an address alone is not a known node
+	delete(known, l.self)
+	return FirstRegion(len(known), ReferenceBits(nil, regions), t.rnd), true
+}
+
 // Checks gives the neighbour regions their turns: the nearer ones first, but all
 // of them (MSH-038). Low has the thin checks in a row for each i.
 type Checks struct {
