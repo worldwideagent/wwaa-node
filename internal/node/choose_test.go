@@ -1,8 +1,10 @@
 package node
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/netip"
+	"os"
 	"testing"
 	"time"
 
@@ -54,11 +56,11 @@ func TestANewNodeChoosesItsRegion(t *testing.T) {
 			n.mu.Unlock()
 			first := ownOf(n, "wwap.node")
 			changed := n.choose(ownLookup(n, c.answered))
-			if own := n.table.Own(); own.Bits != c.bits || changed != (c.bits > 0) || n.choosing != c.left {
+			if own := n.table.Own(); own.Bits != c.bits || changed != !c.left || n.choosing != c.left {
 				t.Fatalf("region %s, changed %v, still choosing %v", own, changed, n.choosing)
 			}
-			if said := ownOf(n, "wwap.node").rec.Str("region"); said != n.table.Own().String() {
-				t.Fatalf("the record says %s", said)
+			if said, ok := ownOf(n, "wwap.node").rec.Obj["region"].(string); ok == c.left || ok && said != n.table.Own().String() {
+				t.Fatalf("the record says %v", said) // none before the choice
 			}
 			r := &round{holders: map[string]string{"the first contact": "a group"}}
 			next, id := n.nowSays(first, first.keys[0], r)
@@ -76,7 +78,7 @@ func TestANewNodeChoosesItsRegion(t *testing.T) {
 	}
 }
 
-// The first contact holds the revision with the region that the node has chosen.
+// The first contact gets the record before the lookup, and its new revision once the node has chosen its region.
 func TestTheFirstContactLearnsTheChosenRegion(t *testing.T) {
 	t.Parallel()
 	first, second, c := config(t, 2), config(t, 3), config(t, 1)
@@ -120,22 +122,103 @@ func TestTheFirstContactLearnsTheChosenRegion(t *testing.T) {
 	})
 }
 
-// A node that nobody can reach looks up its own id key as well, so it does not keep the whole space for ever.
-func TestAnUnlistedNodeChoosesToo(t *testing.T) {
+// A new node whose only start address is silent at first has no region, but it does not stay so: it chooses as soon as
+// somebody answers, also after a restart in between.
+func TestWithoutAnAnswerItChoosesLater(t *testing.T) {
+	t.Parallel()
+	other, c := config(t, 2), config(t, 1)
+	other.Final, c.Final = true, true
+	c.Peers = []string{other.Listen}
+	for range 2 {
+		b := start(t, c)
+		time.Sleep(700 * time.Millisecond)
+		b.mu.Lock()
+		o, choosing := ownOf(b.Node, "wwap.node"), b.choosing
+		b.mu.Unlock()
+		if o == nil {
+			t.Fatal("it has no node record")
+		}
+		if _, has := o.rec.Obj["region"].(string); has || !choosing {
+			t.Fatalf("it has a region (%v) and heard nobody", choosing)
+		}
+		b.save() // the next start goes on from this
+		b.kill()
+	}
+	a := start(t, other)
+	defer a.kill()
+	b := start(t, c)
+	defer b.kill()
+	eventually(t, "its choice in its record", 25*time.Second, func() bool {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		o := ownOf(b.Node, "wwap.node")
+		return o != nil && o.rec.Obj["region"] == "/0"
+	})
+}
+
+// A state file from before the choice existed has a region already, and the node goes on with it.
+func TestAnOldStateFileHasItsRegion(t *testing.T) {
 	c := config(t, 1)
-	c.Final, c.Unlisted = true, true
+	c.Final = true
 	n, _ := opened(t, c)
-	if err := n.signRecords(); err != nil {
+	n.save()
+	n.server.close()
+	raw, err := os.ReadFile(n.file())
+	if err != nil {
 		t.Fatal(err)
 	}
-	o := ownOf(n, "wwap.node")
-	if o == nil {
-		t.Fatal("it has no node record")
+	var f map[string]any
+	if err := json.Unmarshal(raw, &f); err != nil || f["choosing"] != true {
+		t.Fatalf("the state file has choosing %v, %v", f["choosing"], err)
 	}
-	for _, k := range o.keys {
-		if k.Kind == "id" && k.Value == n.self.ID {
-			return
+	delete(f, "choosing")
+	raw, _ = json.Marshal(f)
+	if err := os.WriteFile(n.file(), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c.Listen = config(t, 3).Listen
+	m, _ := opened(t, c)
+	if err := m.signRecords(); err != nil {
+		t.Fatal(err)
+	}
+	if said, _ := ownOf(m, "wwap.node").rec.Obj["region"].(string); m.choosing || said != "/0" {
+		t.Fatalf("choosing %v, its record says %q", m.choosing, said)
+	}
+}
+
+// An unlisted node offers its record to nobody (MSH-008), but it looks up its own id key once, to choose its region.
+func TestAnUnlistedNodeChoosesItsRegion(t *testing.T) {
+	t.Parallel()
+	other, c := config(t, 2), config(t, 1)
+	other.Final, c.Final, c.Unlisted = true, true, true
+	a := start(t, other)
+	defer a.kill()
+	c.Peers = []string{a.cfg.Listen}
+	b := &running{log: &sink{}, end: make(chan struct{}), cfg: c}
+	c.Out = b.log
+	n, err := Open(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.Node, n.gone[labListing] = n, true // it has no listing whose key would be looked up too
+	go func() { defer close(b.end); _ = n.Run() }()
+	defer b.kill()
+	eventually(t, "its choice", 10*time.Second, func() bool {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		return !b.choosing
+	})
+	time.Sleep(time.Second) // 20 seconds of the node
+	if b.count.Puts.Load() > 0 {
+		t.Fatalf("%d offers", b.count.Puts.Load())
+	}
+	k := 0
+	for _, e := range events(b.log, "lookup") {
+		if e["why"] == "publish" {
+			k++
 		}
 	}
-	t.Fatalf("its record has only the keys %v", o.keys)
+	if k != 1 {
+		t.Fatalf("%d lookups of its own key", k)
+	}
 }

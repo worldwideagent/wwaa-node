@@ -257,7 +257,9 @@ func Open(cfg Config) (*Node, error) {
 	if rules.now {
 		n.hurry = make(chan struct{}, 1)
 	}
-	n.hold.SetRegion(n.table.Own())
+	if !n.choosing { // the answers name the region of the present node record (MSH-019)
+		n.hold.SetRegion(n.table.Own())
+	}
 	n.server = newServer(n)
 	return n, nil
 }
@@ -341,7 +343,7 @@ func (n *Node) load(f stateFile, hasState bool, now time.Time) error {
 		return nil
 	}
 	// MSH-038: a new node knows fewer than 32 nodes and takes the whole space.
-	// It states that until it has chosen, after the first lookup of its own id key that brought an answer.
+	// Its record states no region until it has chosen one, after the first lookup of its own id key that brought an answer.
 	own := mesh.FirstRegion(0, 0, n.rnd)
 	n.choosing = n.cfg.Final
 	n.table = mesh.NewTable(n.self.ID, n.cfg.Mesh, &own, n.rnd)

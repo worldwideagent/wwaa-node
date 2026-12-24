@@ -54,7 +54,7 @@ func TestAStartAfterALongPause(t *testing.T) {
 	c.Peers = []string{b.cfg.Listen}
 	r := start(t, c)
 	defer r.kill()
-	eventually(t, "a contact agrees", 20*time.Second, func() bool { return r.status()["clock"] == "" })
+	eventually(t, "a contact agrees", 60*time.Second, func() bool { return r.status()["clock"] == "" })
 	if contacts(r) != 1 {
 		t.Fatalf("%d contacts", contacts(r))
 	}

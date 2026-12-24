@@ -12,6 +12,10 @@ func TestAFullStoreEndsTheCopying(t *testing.T) {
 	conf := config(t, 1)
 	conf.Final = true
 	a, b := quietly(t, conf).goes(), quietly(t, config(t, 2)).goes()
+	a.Node.mu.Lock()
+	a.Node.choosing = false // it has its region
+	a.hold.SetRegion(a.table.Own())
+	a.Node.mu.Unlock()
 	for i := range 4 {
 		b.meets(t, quietly(t, config(t, i+3)).goes())
 	}

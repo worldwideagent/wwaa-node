@@ -59,7 +59,11 @@ func (n *Node) signRecords() error {
 		n.changed.Store(true)
 	}
 	at := n.ownLocators()
-	list := []obj{{"type": "wwap.node", "mesh": n.cfg.Mesh, "at": at, "region": n.table.Own().String(), "listed": !n.cfg.Unlisted, "roles": []any{}, "profiles": []any{},
+	var region any = n.table.Own().String()
+	if n.choosing { // a new node has no region yet. /0 would count in the reference bits of others
+		region = nil
+	}
+	list := []obj{{"type": "wwap.node", "mesh": n.cfg.Mesh, "at": at, "region": region, "listed": !n.cfg.Unlisted, "roles": []any{}, "profiles": []any{},
 		"log_days": int64(0), "place": nil, "withdrawn": false}}
 	if !n.cfg.Real && !n.gone[labListing] {
 		list = append(list, n.listing(labListing, labTopic+n.cfg.Name, n.cfg.Name))

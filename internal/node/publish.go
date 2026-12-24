@@ -316,11 +316,12 @@ func (n *Node) loadForeign(names []string, now time.Time) {
 // asks for names only, so an answer shows who has the record and costs little. Who does not return it gets an offer.
 // fresh tells that a new node publishes the key, whether it did so before or not.
 func (n *Node) publishKey(ctx context.Context, o *own, k *ownKey, fresh bool) (over bool) {
-	if unlistedNode(o.rec) { // MSH-008: nobody is offered this record
+	load, name, hidden := purposeOf(ctx).load, o.rec.Digest(), unlistedNode(o.rec)
+	n.mu.Lock()
+	if hidden && !n.choosing { // MSH-008: nobody is offered this record
+		n.mu.Unlock()
 		return true
 	}
-	load, name := purposeOf(ctx).load, o.rec.Digest()
-	n.mu.Lock()
 	now := n.clock.Now()
 	if !n.foreignActiveLocked(o, now) {
 		k.round = nil
@@ -369,6 +370,10 @@ func (n *Node) publishKey(ctx context.Context, o *own, k *ownKey, fresh bool) (o
 			o, k = next, id
 		}
 		n.publishSoon()
+	}
+	if hidden { // it was looked up only to choose the region
+		n.ended(o, k, r)
+		return true
 	}
 	if r.placing == nil && n.enough(o, k, r) {
 		return true
@@ -420,7 +425,7 @@ func (n *Node) publishKey(ctx context.Context, o *own, k *ownKey, fresh bool) (o
 }
 
 // choose gives a new node its region after the first lookup of its own id key that brought an answer (MSH-038), and tells
-// whether that is another one than /0, which it has stated until now. Then its node record has a new revision.
+// whether it did. Until then its node record states none, so the record has a new revision then.
 func (n *Node) choose(l *mesh.Lookup) bool {
 	n.mu.Lock()
 	if !n.choosing {
@@ -430,7 +435,7 @@ func (n *Node) choose(l *mesh.Lookup) bool {
 	r, ok := n.table.ChooseRegion(l)
 	n.choosing = !ok
 	n.mu.Unlock()
-	if !ok || r.Bits == 0 {
+	if !ok {
 		return false
 	}
 	n.takeRegion(r, "chosen")
@@ -836,9 +841,13 @@ func (n *Node) keyDue(k *ownKey, contacts []string, now time.Time) bool {
 func (n *Node) keysDue(now time.Time) bool {
 	contacts := n.contactIDs()
 	return len(contacts) > 0 && slices.ContainsFunc(n.records, func(o *own) bool {
-		return !unlistedNode(o.rec) && slices.ContainsFunc(o.keys, func(k *ownKey) bool { return !k.busy && n.keyDue(k, contacts, now) })
+		return !n.hidden(o) && slices.ContainsFunc(o.keys, func(k *ownKey) bool { return !k.busy && n.keyDue(k, contacts, now) })
 	})
 }
+
+// hidden tells whether this record needs no turn: the node is unlisted, so nobody is offered it (MSH-008). Its own id key
+// is looked up all the same until the node has chosen its region (MSH-038).
+func (n *Node) hidden(o *own) bool { return unlistedNode(o.rec) && !n.choosing }
 
 func (n *Node) contactIDs() (ids []string) {
 	for _, c := range n.table.Contacts() {
@@ -877,7 +886,7 @@ func (n *Node) nextKey(fresh bool) (o *own, best *ownKey) {
 		return cmp.Or(first(a.round != nil, b.round != nil), first(!a.looked, !b.looked), least(a)-least(b), a.last.Compare(b.last))
 	}
 	for _, x := range n.records {
-		if unlistedNode(x.rec) { // it is not published, so it must not take every turn (MSH-008)
+		if n.hidden(x) { // it is not published, so it must not take every turn (MSH-008)
 			continue
 		}
 		for _, k := range x.keys {
