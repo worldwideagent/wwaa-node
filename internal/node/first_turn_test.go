@@ -1,8 +1,13 @@
 package node
 
 import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -14,22 +19,34 @@ func TestFirstOfferGoesToTheOneItMet(t *testing.T) {
 	t.Parallel()
 	other, c := config(t, 2), config(t, 1)
 	other.Final, c.Final = true, true
-	a := start(t, other)
-	defer a.kill()
-	c.Peers = []string{a.cfg.Listen}
+	n, _ := opened(t, other)
+	offers := &arrivals{next: n.server.http.Handler, records: map[string]int{}}
+	n.server.http.Handler = offers
+	ended := make(chan struct{})
+	go func() { defer close(ended); _ = n.Run() }()
+	defer func() { n.stop(); <-ended }()
+	c.Peers = []string{other.Listen}
 	b := start(t, c)
 	eventually(t, "its first publish", 20*time.Second, func() bool {
 		return slices.ContainsFunc(events(b.log, "action"), func(e obj) bool { return number(e, "task") == mesh.TaskPublish && number(e, "live") > 0 })
 	})
-	offers := b.count.Puts.Load()
 	b.kill()
 	text := b.log.String()
 	offer, look := strings.Index(text, `"ev":"first_offer"`), strings.Index(text, `"ev":"lookup"`)
 	if offer < 0 || look < 0 || offer > look {
 		t.Fatalf("first offer at %d, end of the lookup at %d", offer, look)
 	}
-	if offers != 2 { // the first revision, and the one with the region that it chose after the lookup
-		t.Fatalf("%d offers to one contact", offers)
+	// The first revision, and the one with the region that it chose after the lookup. The counter of the node would not do:
+	// it also has the offers that come in, and the other node may offer its own record at the same time.
+	offers.mu.Lock()
+	defer offers.mu.Unlock()
+	if len(offers.regions) != 2 || offers.regions[0] != nil || offers.regions[1] != "/0" {
+		t.Fatalf("the contact got node records with the regions %v", offers.regions)
+	}
+	for r, times := range offers.records {
+		if times != 1 {
+			t.Fatalf("the contact got the same revision %d times: %s", times, r)
+		}
 	}
 }
 
@@ -52,4 +69,35 @@ func TestFirstOfferLeavesOutOtherRegions(t *testing.T) {
 	if slices.Sort(got); !slices.Equal(got, []string{"covers", "unknown"}) {
 		t.Fatalf("the first offer goes to %v", got)
 	}
+}
+
+// arrivals stands before the server of a node and counts each record that is offered to it.
+type arrivals struct {
+	next    http.Handler
+	mu      sync.Mutex
+	records map[string]int
+	regions []any // of the node records, in the order in which they came
+}
+
+func (a *arrivals) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if strings.HasSuffix(r.URL.Path, "/mesh/put") {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		var put struct{ Records []map[string]any }
+		_ = json.Unmarshal(body, &put) // the server says what is wrong with it
+		a.mu.Lock()
+		for _, x := range put.Records {
+			one, _ := json.Marshal(x)
+			a.records[string(one)]++
+			if x["type"] == "wwap.node" {
+				a.regions = append(a.regions, x["region"])
+			}
+		}
+		a.mu.Unlock()
+	}
+	a.next.ServeHTTP(w, r)
 }

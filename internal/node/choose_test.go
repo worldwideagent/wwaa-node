@@ -97,6 +97,13 @@ func TestTheFirstContactLearnsTheChosenRegion(t *testing.T) {
 		defer b.mu.Unlock()
 		return len(b.table.Contacts()) == 1
 	})
+	for _, n := range []*Node{a.Node, b.Node} { // otherwise their own choice comes after the region that they get below
+		eventually(t, "the older ones have chosen", 20*time.Second, func() bool {
+			n.mu.Lock()
+			defer n.mu.Unlock()
+			return !n.choosing
+		})
+	}
 	same := c
 	same.Dir = t.TempDir()
 	twin, _ := opened(t, same)                                  // the same identity, never started
