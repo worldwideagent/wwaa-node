@@ -15,7 +15,7 @@ import (
 
 var errClosing = errors.New("the node is stopping")
 
-const closeWaitLimit = 10 * time.Second
+var closeWaitLimit = 10 * time.Second // changed only by race_on_test.go
 
 // OpenReal opens configured state without starting listeners, background work, or signing.
 // Clock doubt, second-copy blocks, and ended delegations do not prevent opening so status,

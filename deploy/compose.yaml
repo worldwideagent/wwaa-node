@@ -57,7 +57,7 @@ x-node-common: &node-common
     - no-new-privileges:true
   mem_limit: 256m
   pids_limit: 128
-  restart: "no"
+  restart: on-failure
   networks:
     - mesh
 

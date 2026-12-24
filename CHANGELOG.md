@@ -11,6 +11,7 @@
 - **Leaving early.** A node that is told to leave before it has chosen its region no longer hangs.
 - **Clock doubts.** A region or address that changes while the node must not sign gets into its record as soon as it may sign again. Before, this could wait for the next renewal.
 - A node that is killed right after it chose its region keeps that choice.
+- **Containers.** The example `deploy/compose.yaml` starts a node again when it ended with an error, as the systemd service does.
 
 The first two differ from the draft of the standard that the README links to. They are meant for its next edition.
 

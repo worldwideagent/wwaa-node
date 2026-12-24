@@ -1051,11 +1051,16 @@ func TestManyForeignRecordsHoldNothingUp(t *testing.T) {
 	if o, _ := n.nextKey(false); o == nil || !o.foreign {
 		t.Fatal("the records of others get no turn")
 	}
-	begin := time.Now()
-	for range 10 {
-		n.pruneForeignLocked(n.clock.Now())
+	took, limit := time.Hour, 50*time.Millisecond
+	if raceDetector {
+		limit *= 10
 	}
-	if took := time.Since(begin) / 10; len(n.records) != maxForeign+1 || took > 50*time.Millisecond {
+	for range 10 { // the fastest look counts, because other programs can only make one slower
+		begin := time.Now()
+		n.pruneForeignLocked(n.clock.Now())
+		took = min(took, time.Since(begin))
+	}
+	if len(n.records) != maxForeign+1 || took > limit {
 		t.Fatalf("a look at %d records took %v", len(n.records), took)
 	} else {
 		t.Logf("a look at %d records takes %v", len(n.records), took)
