@@ -1,5 +1,13 @@
 # Changes
 
+## Not released yet
+
+- **First offer.** A new node offers its first record to the contacts it already has before it looks up the key. Before, the lookup could use up what one action may move, and the offers had to wait for the next turn.
+- **Region of a new node.** The size of the region now follows from all nodes that the new node knows after its first lookup, not only from its few contacts.
+- **After sleep.** A computer that slept and wakes with the same address asks its contacts again at once. Before, this could take up to an hour. Tests cover it with a clock that is moved; nobody has tried it on a computer that really slept.
+
+The first two differ from the draft of the standard that the README links to. They are meant for its next edition.
+
 ## 0.1.1
 
 - **Region of a new node.** A new node now chooses which part of the key space it stores after its first successful lookup, as MSH-038 requires. Version 0.1.0 always took the whole key space, however large the network was. Until the choice, the node record states no region.
