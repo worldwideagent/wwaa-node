@@ -12,6 +12,9 @@ import (
 // networkEvery is how often a real node looks at the addresses of its machine.
 const networkEvery = 10 * time.Second
 
+// sleepGap is how much further the wall clock has to move than the forward clock between two looks to count as sleep.
+const sleepGap = 60 * time.Second
+
 // recentBootLimit is how recently the computer must have booted for the start delay (MSH-028).
 const recentBootLimit = 10 * time.Minute
 
@@ -26,21 +29,25 @@ func recentBoot(uptime func() (time.Duration, bool)) bool {
 }
 
 // watchNetwork ends the waits of the contacts when the own network comes back while none of them is live (MSH-028).
-// The machine has an address again then, or another one. A cut farther away does not show here: after that one the
-// contacts are tried again when their waits are over, which is after an hour at the latest.
+// The machine has an address again then, or another one, or it slept and woke with the same one: the forward clock
+// stands still during sleep on Linux and macOS, the wall clock does not. A wall clock that is set forward looks the
+// same and does no harm, because networkReturned does nothing while a contact is live. A cut farther away does not
+// show here: after that one the contacts are tried again when their waits are over, which is after an hour at the latest.
 func (n *Node) watchNetwork(addresses func() string, every time.Duration) {
-	before := addresses()
+	// Round(0) takes the forward reading out of the start time, so that Sub compares wall clocks.
+	ahead := func() time.Duration { return n.clock.Now().Sub(n.clock.start.Round(0)) - n.clock.Forward() }
+	before, slept := addresses(), ahead()
 	for {
 		select {
 		case <-n.ctx.Done():
 			return
 		case <-time.After(every):
 		}
-		now := addresses()
-		if now != "" && now != before {
+		now, gap := addresses(), ahead()
+		if now != "" && (now != before || gap-slept > sleepGap) {
 			n.networkReturned()
 		}
-		before = now
+		before, slept = now, gap
 	}
 }
 

@@ -312,8 +312,9 @@ func (n *Node) background() {
 		}
 		task := n.nextTask(now, live, fresh && known > 0)
 		odd, former := n.timer.Odd, n.timer.Former
-		n.mu.Unlock()
 		done := newLoad(mesh.ActionLimit(live))
+		done.meet, n.tookNow = n.tookNow, false
+		n.mu.Unlock()
 		ctx, cancel := context.WithTimeout(withPurpose(n.working, purpose{load: done}), 60*time.Second)
 		try := func() bool { return n.actTry(ctx) }
 		if live == 0 && n.rules.long {
@@ -437,7 +438,7 @@ func (n *Node) takeNow(live int) bool {
 		n.nowDone = true
 		return false
 	}
-	n.nowDone, n.nowRush = true, false
+	n.nowDone, n.nowRush, n.tookNow = true, false, true
 	n.drainHurry()
 	return true
 }

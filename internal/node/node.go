@@ -105,6 +105,7 @@ type Node struct {
 	young        []time.Time          // the instants of the actions while the node was new
 	again        bool                 // it runs again within an hour, and -again timer is set
 	nowDone      bool                 // -quick ,now has used its one immediate publish
+	tookNow      bool                 // the action that begins now is that publish
 	choosing     bool                 // the node is new and has not chosen its region yet (MSH-038)
 	nowRush      bool                 // the next action is that publish
 	hurry        chan struct{}        // wakes the timer wait for that one action; nil without ,now
