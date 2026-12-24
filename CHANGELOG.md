@@ -1,5 +1,11 @@
 # Changes
 
+## Not released yet
+
+- **New revisions.** A node offers each new revision of its own records to up to 8 of its contacts before it looks up the key, as far as the limit of the action allows. So the record can be found at once, also right after many nodes have stopped. When an action has moved what it may before the lookup has ended, the next one goes on with it.
+
+This differs from the draft of the standard that the README links to. It is meant for its next edition.
+
 ## 0.1.2
 
 - **First offer.** A new node offers its first record to the contacts it already has before it looks up the key. Before, the lookup could use up what one action may move, and the offers had to wait for the next turn.

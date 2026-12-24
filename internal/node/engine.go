@@ -406,6 +406,9 @@ func (n *Node) goOn(young []time.Time, last, now time.Time) {
 // With -final and no live contact every action is a try (MSH-036). With -quick ,now the first action after the
 // first live contact is a publish, and the timer is not moved, so the turns after that one stay the normal ones.
 func (n *Node) nextTask(now time.Time, live int, publish bool) int {
+	if live > 0 && n.goesOn() { // one interrupted publish goes before the task whose turn this was, and nextKey takes it
+		return mesh.TaskPublish
+	}
 	if n.takeNow(live) {
 		if n.rules.long {
 			n.timer.Turn(nil, live, true, true, n.rnd)
