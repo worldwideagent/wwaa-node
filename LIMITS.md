@@ -22,7 +22,21 @@ This page states plainly what this program cannot do, what it does not include y
 ## What the protocol and program cannot stop
 
 - **An operator with many addresses.** An attacker who runs many nodes across many different IP networks can still hide or delay records, hide newer versions of a record, or stop records from being copied to other nodes after honest nodes leave.
-- **Large networks with many dishonest nodes.** Once a network is so large that each node keeps only a small part of the records, finding the newest version of a record becomes unreliable when many nodes are dishonest and many honest ones fail at once. In a simulation of the protocol, 1,000 nodes had very small stores, so that each kept only about 1/32 of the records, as nodes in a much larger real network would. Right after half of the honest nodes had stopped, 1 search in 4 missed the newest version when 20 per cent of the nodes were dishonest, and about 2 in 5 when it was 30 per cent. Three hours later it was still about 1 in 6 and 1 in 3. Without such a failure almost every search found the newest version, but not in a new network: three hours after its start, 3 in 10 searches missed it with 20 per cent dishonest nodes, and more than half with 30 per cent. With 300 nodes the results were much better. A network in which every node keeps all records, as 1,000 nodes with the default settings would, was not simulated this way. The numbers come from two runs with one known kind of attack. Other attacks can do more.
+- **Large networks with many dishonest nodes.** Once a network is so large that each node keeps only a small part of the records, finding the newest version of a record becomes unreliable when many nodes are dishonest and many honest ones fail at once. We simulated the protocol with 1,000 nodes. Their stores were very small, so that each kept only about 1/32 of the records, as nodes in a much larger real network would. This share of the searches missed the newest version (the worst run in brackets):
+
+  | Moment | 20 per cent dishonest | 30 per cent dishonest |
+  | --- | --- | --- |
+  | New network, three hours after its start | 32% (42%) | 52% (60%) |
+  | One day after its start, before any failure | almost none | 1% (2%) |
+  | Right after half of the honest nodes stopped | 21% (28%) | 42% (58%) |
+  | Three hours later | 12% (23%) | 37% (46%) |
+
+  - Each number is the mean of 5 runs with 20 per cent and of 7 or 8 runs with 30 per cent. Single runs differ a lot.
+  - The table counts versions that were published before the failure. A version published right after it is missed more often. In two earlier runs, five minutes after the version was signed, about 4 in 10 searches missed it with 20 per cent dishonest nodes and about 8 in 10 with 30 per cent. Three hours after signing it was still about 1 in 10 and 2 in 3.
+  - In earlier runs with 300 nodes, versions from before the failure were found far more often. Versions published right after it were still missed by about 4 in 10 searches five minutes after signing.
+  - A network in which every node keeps all records, as 1,000 nodes with the default settings would, was not simulated this way.
+  - The simulation is a separate, simplified program of the rules, not the node itself. Among other things it leaves out that a new node of version 0.1.2 offers its first record before it searches, and two late changes in how this version sorts its contacts. Nobody has measured what these differences change here.
+  - The dishonest nodes used one known kind of attack. Other attacks can do more.
 - **A complete network cut.** No program can repair a network that is completely cut off, or reach across a country that disconnects itself from the outside network.
 - **Isolating a new node.** If every introduction card a new node receives comes from an attacker, the attacker can show it a false network or no contacts at all.
 - **Young networks splitting.** During the first 24 hours of a small network, no node claims to hold a complete copy of its key range (`covers` is `false` in `status`). If the first node stops before other nodes reach 4 active contacts, the network can stay split until someone shares another card.
