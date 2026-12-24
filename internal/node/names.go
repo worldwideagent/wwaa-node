@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/worldwideagent/wwaa-node/internal/mesh"
+	"github.com/worldwideagent/wwaa-node/internal/onion"
 	"github.com/worldwideagent/wwaa-node/internal/wwap"
 )
 
@@ -95,6 +96,9 @@ func (n *Node) rememberNames() {
 // find gives the address behind a name as far as it is known, and starts a lookup when it is time for one. open is
 // closed when that lookup has ended, and nil when none runs.
 func (s *names) find(name string) (ip netip.Addr, open <-chan struct{}) {
+	if onion.Name(name) {
+		return netip.Addr{}, nil
+	}
 	name = strings.ToLower(strings.TrimSuffix(name, "."))
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -138,13 +142,20 @@ func isLiteral(host string) bool { _, err := netip.ParseAddr(host); return err =
 
 // usable tells which addresses this node can use. Without -dns it resolves no names.
 func (n *Node) usable(a mesh.Address) bool {
-	return mesh.Usable(a) && (n.names != nil || isLiteral(mesh.HostOf(a.Binding, a.Address)))
+	if a.Binding == "tor" {
+		return n.torUsable(a)
+	}
+	host := mesh.HostOf(a.Binding, a.Address)
+	if onion.Name(host) {
+		return false
+	}
+	return mesh.Usable(a) && (n.names != nil || isLiteral(host))
 }
 
 // locate gives the IP address behind a locator, or an invalid one when it cannot be used or is not known now. For a
 // name open is a lookup that runs, see find.
 func (n *Node) locate(a mesh.Address) (ip netip.Addr, open <-chan struct{}) {
-	if !n.usable(a) {
+	if !n.usable(a) || a.Binding == "tor" {
 		return netip.Addr{}, nil
 	}
 	host := mesh.HostOf(a.Binding, a.Address)
@@ -160,8 +171,11 @@ func (n *Node) locate(a mesh.Address) (ip netip.Addr, open <-chan struct{}) {
 
 // naming gives the lookup to wait for when no address of the list can be used before a name is known. It is nil
 // when one can be used now, and when no lookup runs.
-func (n *Node) naming(at []mesh.Address) (first <-chan struct{}) {
+func (n *Node) naming(id string, at []mesh.Address) (first <-chan struct{}) {
 	for _, a := range at {
+		if n.currentTor(id, a) {
+			return nil
+		}
 		ip, open := n.locate(a)
 		if ip.IsValid() {
 			return nil

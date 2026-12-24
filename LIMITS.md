@@ -17,7 +17,8 @@ This page states plainly what this program cannot do, what it does not include y
 - **Missing discovery and carriers:** local network discovery (multicast DNS) and other ways to carry records (such as DNS, radio, relays, or Bundle Protocol) are not included.
 - **No ledger or payments:** the KNC payment ledger and paid exchanges are not part of this program.
 - **No Windows:** version 0.1.2 runs on Linux and macOS.
-- **Single transport:** nodes speak HTTPS over TCP with TLS 1.3 only. Alternative transports (QUIC, WebSocket, and direct TLS frame streams) are not active.
+- **HTTPS and optional Tor:** nodes speak HTTPS over TCP with TLS 1.3, optionally through an operator-provided Tor proxy. Alternative transports (QUIC, WebSocket, and direct TLS frame streams) are not active.
+- **Tor groups and visitors:** all onion locators form one address group. On an onion-configured node, loopback visitors get per-connection address buckets under the larger group allowance and the existing server totals.
 
 ## What the protocol and program cannot stop
 

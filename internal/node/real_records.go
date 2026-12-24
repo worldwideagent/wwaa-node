@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/worldwideagent/wwaa-node/internal/mesh"
+	"github.com/worldwideagent/wwaa-node/internal/onion"
 	"github.com/worldwideagent/wwaa-node/internal/wwap"
 )
 
@@ -274,6 +275,8 @@ func (n *Node) publishEvidence() {
 		}
 	}
 	n.mu.Unlock()
+	score := func(c *mesh.Contact) int { return map[bool]int{true: 1}[c.Used.Binding == onion.GroupName] }
+	slices.SortStableFunc(contacts, func(a, b *mesh.Contact) int { return cmp.Compare(score(a), score(b)) })
 	for _, c := range contacts {
 		for _, o := range records {
 			f := n.offerFor(o, c.Peer(), newLoad(mesh.ActionLimit(len(contacts))))

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/worldwideagent/wwaa-node/internal/mesh"
+	"github.com/worldwideagent/wwaa-node/internal/onion"
 	"github.com/worldwideagent/wwaa-node/internal/wwap"
 )
 
@@ -17,6 +18,7 @@ type question struct {
 	region       *mesh.Region
 	types        []string
 	after        string
+	afterBinding string
 	limit, bytes int
 	sign         bool
 }
@@ -54,6 +56,15 @@ func (n *Node) askAt(ctx context.Context, a mesh.Address, pins []string, expect 
 	rec, err := n.findRecord(q)
 	if err != nil {
 		return nil, err
+	}
+	if a.Binding == onion.GroupName {
+		current := false
+		if pins, current = n.currentTorPins(expect, a.Address); !current {
+			return nil, onion.ErrNotCurrent
+		}
+		said := purposeOf(ctx)
+		said.node, said.host, said.tor = expect, torHost(a), true
+		ctx = withPurpose(ctx, said)
 	}
 	c := n.client
 	if fresh {
@@ -103,6 +114,9 @@ type tryAttempt struct {
 // once at one host and each address has its own 600 s spacing. free leaves the limit out:
 // for an address that a person gave, a contact at its proven address, and -attempts asked.
 func (n *Node) mayTry(ctx context.Context, a mesh.Address, id string, free bool) (_ context.Context, att tryAttempt, ok bool) {
+	if ctx.Err() != nil {
+		return ctx, tryAttempt{}, false
+	}
 	select {
 	case <-n.ready: // MSH-028: no attempt at all before the first one after a start
 	case <-ctx.Done():
@@ -112,11 +126,20 @@ func (n *Node) mayTry(ctx context.Context, a mesh.Address, id string, free bool)
 		return ctx, tryAttempt{}, false
 	}
 	p := purposeOf(ctx)
-	if p.ip, _ = n.locate(a); !p.ip.IsValid() {
+	p.node = id
+	if a.Binding == "tor" {
+		if !n.torUsable(a) {
+			return ctx, tryAttempt{}, false
+		}
+		p.host, p.tor = torHost(a), true
+	} else if p.ip, _ = n.locate(a); !p.ip.IsValid() {
 		return ctx, tryAttempt{}, false
 	}
 	if n.table.Now {
-		host := mesh.HostSpan(p.ip)
+		host := p.host
+		if host == "" {
+			host = mesh.HostSpan(p.ip)
+		}
 		n.mu.Lock()
 		now := n.clock.Now()
 		var counted bool
@@ -132,7 +155,10 @@ func (n *Node) mayTry(ctx context.Context, a mesh.Address, id string, free bool)
 		p.allowed = &allowed{at: now}
 		return withPurpose(ctx, p), tryAttempt{host: host, addr: a.Address, node: id, open: counted}, ok
 	}
-	host := mesh.HostKey(p.ip)
+	host := p.host
+	if host == "" {
+		host = mesh.HostKey(p.ip)
+	}
 	for {
 		n.mu.Lock()
 		first, now := n.trying[host], n.clock.Now()
@@ -179,8 +205,8 @@ func (n *Node) waitAttemptGate(ctx context.Context) error {
 
 // waitForNames waits for a lookup when the node knows no address of the list without
 // one. It is called only where nobody else is held up by that (MSH-028).
-func (n *Node) waitForNames(ctx context.Context, at []mesh.Address) {
-	if open := n.naming(at); open != nil {
+func (n *Node) waitForNames(ctx context.Context, id string, at []mesh.Address) {
+	if open := n.naming(id, at); open != nil {
 		select {
 		case <-open:
 		case <-ctx.Done():
@@ -436,8 +462,9 @@ func (n *Node) asking(id string, err error) {
 
 func (n *Node) askNow(ctx context.Context, p mesh.Peer, q question) (*answer, error) {
 	err := errNoAddress
-	n.waitForNames(ctx, p.At)
-	for _, a := range p.At {
+	wantSign := q.sign
+	n.waitForNames(ctx, p.ID, p.At)
+	for i, a := range p.At {
 		free := false
 		if n.table.Now {
 			n.mu.Lock()
@@ -446,21 +473,39 @@ func (n *Node) askNow(ctx context.Context, p mesh.Peer, q question) (*answer, er
 			}
 			n.mu.Unlock()
 		}
-		ctx, att, ok := n.mayTry(ctx, a, p.ID, free)
+		attemptCtx, att, ok := n.mayTry(ctx, a, p.ID, free)
 		if !ok {
 			continue
 		}
 		pins := n.pinsOf(p.ID, a.Address)
-		var got *answer
-		if att.open && len(pins) == 0 {
-			q.sign = true // without a pin only a signature proves the node (MSH-026), and without a proof the attempt fails
+		if a.Binding == onion.GroupName {
+			var current bool
+			if pins, current = n.currentTorPins(p.ID, a.Address); !current {
+				n.cancelAttempt(att)
+				continue
+			}
 		}
-		got, err = n.askAt(ctx, a, pins, p.ID, q, false)
+		var got *answer
+		q.sign = wantSign || att.open && len(pins) == 0 // without a pin only a signature proves the node (MSH-026)
+		before := err
+		attemptCtx, cancel := n.torTime(attemptCtx, p.ID, p.At, i)
+		after := q.after
+		if q.afterBinding != a.Binding && (q.afterBinding != "" || a.Binding == onion.GroupName) {
+			q.after = ""
+		}
+		got, err = n.askAt(attemptCtx, a, pins, p.ID, q, false)
+		q.after = after
+		cancel()
 		if err == nil {
 			n.replied(att, p.ID, pins, got.Found)
 			n.up(p.ID)
 			n.learn(p.ID, got, len(pins) > 0 || len(got.Found.Arr("signatures")) > 0)
 			return got, nil
+		}
+		if skippedTor(err) {
+			err = before
+			n.cancelAttempt(att)
+			continue
 		}
 		if n.table.Now {
 			if busy, ok := isBusy(err); ok {
@@ -530,10 +575,10 @@ func (n *Node) movedTo(id string, r *mesh.Region, now time.Time) {
 // and only then compares the key of the connection in use. When only names are known,
 // the proof goes on by itself after the lookup, so that the caller can try others.
 func (n *Node) prove(ctx context.Context, p mesh.Peer, source string) error {
-	if n.naming(p.At) != nil {
+	if n.naming(p.ID, p.At) != nil {
 		n.startTask(func() {
 			ctx := withPurpose(n.working, purposeOf(ctx))
-			n.waitForNames(ctx, p.At)
+			n.waitForNames(ctx, p.ID, p.At)
 			n.report("name", n.proveNow(ctx, p, source))
 		})
 		return nil
@@ -543,20 +588,26 @@ func (n *Node) prove(ctx context.Context, p mesh.Peer, source string) error {
 
 func (n *Node) proveNow(ctx context.Context, p mesh.Peer, source string) error {
 	err := errNoAddress
-	for _, a := range p.At {
+	for i, a := range p.At {
 		n.mu.Lock()
 		given := n.table.FromPerson(p.ID, a, n.clock.Now())
 		n.mu.Unlock()
-		ctx, att, ok := n.mayTry(ctx, a, p.ID, given)
+		attemptCtx, att, ok := n.mayTry(ctx, a, p.ID, given)
 		if !ok {
 			continue
 		}
-		err = n.proveAt(ctx, a, p.ID, source, att)
+		attemptCtx, cancel := n.torTime(attemptCtx, p.ID, p.At, i)
+		err = n.proveAt(attemptCtx, a, p.ID, source, att)
+		cancel()
 		if err == nil {
 			if !n.table.Now {
 				n.tried(att)
 			}
 			return nil
+		}
+		if skippedTor(err) {
+			n.cancelAttempt(att)
+			continue
 		}
 		if n.table.Now {
 			if busy, ok := isBusy(err); ok {
@@ -620,6 +671,9 @@ func (n *Node) proveAt(ctx context.Context, a mesh.Address, id, source string, a
 	matched := len(want) > 0
 	if matched && !slices.Contains(want, got.pin) {
 		return wwap.Refuse(wwap.BindingMismatch, "the TLS key matches no pin")
+	}
+	if used.Binding == onion.GroupName && n.cfg.Mesh == "public" && !matched {
+		return onion.ErrPinRequired
 	}
 	proofAtt := att
 	if !matched { // no pins: a signature over a fresh nonce
@@ -702,6 +756,7 @@ func (n *Node) proven(rec *wwap.Record, at []mesh.Address, pins map[string][]str
 		n.info[id] = i
 	}
 	i.Pins, i.Revision, i.Away = pins, revision, now.Sub(got.Found.Time("as_of"))
+	i.At, i.Expires = slices.Clone(at), rec.Time("expires_at")
 	n.guard.Heard(id, got.Found.Time("as_of"), now, n.clock.Forward())
 	if name := labName(got.Records, id); name != "" {
 		i.Name = name
@@ -751,6 +806,9 @@ func (n *Node) offerLocked(records []*wwap.Record, evidence obj, from string, so
 func (n *Node) arrivedLocked(r *wwap.Record, from string, now time.Time) {
 	n.newRecordArrived()
 	if r.Obj["withdrawn"] == true {
+		if i := n.info[r.Str("issuer")]; i != nil {
+			i.At, i.Expires = nil, time.Time{}
+		}
 		n.outside.withdrawn(r)
 		n.log("withdrawal_seen", obj{"id": r.Str("issuer"), "revision": r.Str("revision"), "from": from})
 	}

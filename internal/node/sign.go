@@ -185,7 +185,7 @@ func (n *Node) ownLocators() []any {
 	if n.cfg.Real {
 		at := []any{}
 		for _, address := range n.cfg.Addresses {
-			at = append(at, obj{"binding": "https", "address": address, "pins": []any{n.self.Pin}})
+			at = append(at, obj{"binding": n.addressBinding(address), "address": address, "pins": []any{n.self.Pin}})
 		}
 		return at
 	}

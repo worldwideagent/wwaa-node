@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/worldwideagent/wwaa-node/internal/mesh"
+	"github.com/worldwideagent/wwaa-node/internal/onion"
 	"github.com/worldwideagent/wwaa-node/internal/wwap"
 )
 
@@ -20,10 +21,11 @@ const (
 
 // copyFrom remembers how far everything of one contact was copied (MSH-037).
 type copyFrom struct {
-	After  [len(copyOrder)]string
-	Whole  bool // all was copied once
-	Covers bool // the last answer had covers true
-	Last   time.Time
+	After        [len(copyOrder)]string
+	AfterBinding [len(copyOrder)]string
+	Whole        bool // all was copied once
+	Covers       bool // the last answer had covers true
+	Last         time.Time
 
 	Missing []listedItem `json:",omitempty"` // what did not fit into an answer. It is fetched by name before the next question
 	Waits   mesh.Waits   // with -waits long: when it has its turn again (MSH-036)
@@ -168,6 +170,10 @@ func (n *Node) begin() {
 		wait.Go(func() { defer func() { <-turn }(); f() })
 	}
 	for _, c := range known {
+		if c.Used.Binding == onion.GroupName {
+			_ = n.startTask(func() { _ = n.prove(as(n.working, "contact", "timer"), c.Peer(), "") })
+			continue
+		}
 		run(func() { _ = n.prove(as(n.working, "contact", "timer"), c.Peer(), "") })
 	}
 	for _, h := range n.handsDue() {
@@ -571,13 +577,26 @@ func (n *Node) tryCandidate(ctx context.Context) bool {
 		n.report("hand", n.proveHand(ctx, h))
 		return true
 	}
-	n.mu.Lock()
-	p, ok := n.table.NextCandidate(n.clock.Now())
-	n.mu.Unlock()
-	if ok {
+	for {
+		n.mu.Lock()
+		p, ok := n.table.NextCandidate(n.clock.Now())
+		n.mu.Unlock()
+		if !ok {
+			return false
+		}
+		usable := false
+		for _, a := range p.At {
+			usable = usable || a.Binding == onion.GroupName && n.currentTor(p.ID, a) || a.Binding != onion.GroupName && n.usable(a)
+		}
+		if !usable {
+			n.mu.Lock()
+			n.table.Forget(p.ID)
+			n.mu.Unlock()
+			continue
+		}
 		n.report("candidate", n.prove(as(ctx, "candidate", "timer"), p, ""))
+		return true
 	}
-	return ok
 }
 
 func (n *Node) tryFormer(ctx context.Context) bool {
@@ -760,7 +779,7 @@ func (n *Node) actCopy(ctx context.Context, from string) {
 		if most < copyReserve {
 			break
 		}
-		a, err := n.ask(ctx, p, question{region: &region, types: copyOrder[i], after: state.After[i], limit: copyItems, bytes: int(most)})
+		a, err := n.ask(ctx, p, question{region: &region, types: copyOrder[i], after: state.After[i], afterBinding: state.AfterBinding[i], limit: copyItems, bytes: int(most)})
 		if err != nil {
 			silent = true
 			break
@@ -771,7 +790,7 @@ func (n *Node) actCopy(ctx context.Context, from string) {
 			n.mu.Unlock()
 			break
 		}
-		state.After[i], state.Covers = a.Found.Str("next"), a.Covers
+		state.After[i], state.AfterBinding[i], state.Covers = a.Found.Str("next"), a.used.Binding, a.Covers
 		for _, x := range a.Found.Arr("items") {
 			item := x.(obj)
 			if name := item["name"].(string); slices.Contains(a.Missing, name) {
