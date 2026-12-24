@@ -84,8 +84,10 @@ func TestTheFirstContactLearnsTheChosenRegion(t *testing.T) {
 	first, second, c := config(t, 2), config(t, 3), config(t, 1)
 	first.Final, second.Final, c.Final = true, true, true
 	first.Peers = []string{second.Listen}
-	b, a := start(t, second), start(t, first)
+	b := start(t, second)
 	defer b.kill()
+	eventually(t, "the second one listens", 20*time.Second, func() bool { return len(events(b.log, "listening")) > 0 })
+	a := start(t, first)
 	defer a.kill()
 	eventually(t, "the two know each other", 20*time.Second, func() bool {
 		a.mu.Lock()
