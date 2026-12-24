@@ -112,6 +112,8 @@ type Node struct {
 	choosing     bool                 // the node is new and has not chosen its region yet (MSH-038)
 	nowRush      bool                 // the next action is that publish
 	hurry        chan struct{}        // wakes the timer wait for that one action; nil without ,now
+	continueKey  *ownKey              // the next timer action goes on with this key, before the other tasks
+	firstWait    time.Duration        // so long a silent first offer holds up the lookup and the next offer
 	noted        map[string]bool      // first_contact, first_offer, first_kept already written this start
 	greet        []string             // remembered contacts that it proves at the next turns, with -again timer
 	checking     *checking            // a neighbour region of which not all contacts were asked yet
@@ -189,7 +191,7 @@ func Open(cfg Config) (*Node, error) {
 	if err != nil {
 		return nil, err
 	}
-	n := &Node{cfg: cfg, rules: rules, mine: map[string]bool{}, panicAt: map[string]time.Time{}, began: time.Now(), uptime: machineUptime, ready: make(chan struct{}), begun: make(chan struct{}),
+	n := &Node{cfg: cfg, rules: rules, mine: map[string]bool{}, panicAt: map[string]time.Time{}, began: time.Now(), uptime: machineUptime, firstWait: slow, ready: make(chan struct{}), begun: make(chan struct{}),
 		info: map[string]*info{}, hands: map[string]*hand{}, trying: map[string]chan struct{}{}, asked: map[string]pause{}, silent: map[string]*quiet{}, readBack: map[string]time.Time{}, copies: map[string]*copyFrom{}, slotAt: map[string]time.Time{},
 		hosts: map[string]*hostLog{}, gone: map[string]bool{}, outside: newOutside(), arrived: make(chan struct{}), listen: cfg.Listen}
 	n.ctx, n.stop = context.WithCancel(context.Background())
