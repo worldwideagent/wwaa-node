@@ -23,7 +23,9 @@ func ownOf(n *Node, recordType string) *own {
 	return nil
 }
 
-func immediateKeys(o *own) (count int) {
+func immediateKeys(n *Node, o *own) (count int) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
 	for _, k := range o.keys {
 		if !k.last.IsZero() {
 			count++
@@ -32,7 +34,9 @@ func immediateKeys(o *own) (count int) {
 	return count
 }
 
-func publishingEnded(o *own) bool {
+func publishingEnded(n *Node, o *own) bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
 	for _, k := range o.keys {
 		if k.busy {
 			return false
@@ -74,9 +78,9 @@ func TestFinalPublishSoonUsesOneKeyAndOneSlotTurn(t *testing.T) {
 	o := ownOf(a, "wwap.listing")
 	a.publishSoon()
 	eventually(t, "the immediate publishing action ends", 5*time.Second, func() bool {
-		return publishingEnded(o) && immediateKeys(o) > 0
+		return publishingEnded(a, o) && immediateKeys(a, o) > 0
 	})
-	if got := immediateKeys(o); got != 1 {
+	if got := immediateKeys(a, o); got != 1 {
 		t.Fatalf("immediate publish started %d keys, want one", got)
 	}
 
@@ -91,7 +95,7 @@ func TestFinalPublishSoonUsesOneKeyAndOneSlotTurn(t *testing.T) {
 	o = ownOf(a, "wwap.listing")
 	a.publishSoon()
 	time.Sleep(300 * time.Millisecond)
-	if got := immediateKeys(o); got != 0 {
+	if got := immediateKeys(a, o); got != 0 {
 		t.Fatalf("a second change within 600 seconds started %d immediate keys", got)
 	}
 
@@ -108,7 +112,7 @@ func TestFinalPublishSoonUsesOneKeyAndOneSlotTurn(t *testing.T) {
 	o = ownOf(a, "wwap.listing")
 	a.publishSoon()
 	eventually(t, "a withdrawal ignores the slot wait", 5*time.Second, func() bool {
-		return publishingEnded(o) && immediateKeys(o) == 1
+		return publishingEnded(a, o) && immediateKeys(a, o) == 1
 	})
 }
 
@@ -127,7 +131,7 @@ func TestFinalRecordSignedWithoutContactWaitsForTimer(t *testing.T) {
 	syntheticLiveContact(a, "holder")
 	a.publishSoon()
 	time.Sleep(300 * time.Millisecond)
-	if got := immediateKeys(o); got != 0 {
+	if got := immediateKeys(a, o); got != 0 {
 		t.Fatalf("a record signed without a contact started %d immediate keys", got)
 	}
 	// The other records already had a turn. nextKey would otherwise take the node record, which is also waiting.
@@ -142,7 +146,7 @@ func TestFinalRecordSignedWithoutContactWaitsForTimer(t *testing.T) {
 	close(a.ready) // an attempt waits for this, as begin would have closed it
 	ctx, _ := limitedTo(65536)
 	a.actPublish(ctx, false)
-	if immediateKeys(o) == 0 {
+	if immediateKeys(a, o) == 0 {
 		t.Fatal("the timer did not publish the waiting record")
 	}
 }
@@ -168,7 +172,7 @@ func TestFinalSignWithoutContactDoesNotSpendTheSlot(t *testing.T) {
 	close(a.ready)
 	a.publishSoon()
 	eventually(t, "the spared slot action starts one key", 5*time.Second, func() bool {
-		return publishingEnded(o) && immediateKeys(o) == 1
+		return publishingEnded(a, o) && immediateKeys(a, o) == 1
 	})
 }
 
