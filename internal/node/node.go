@@ -518,9 +518,11 @@ func (n *Node) up(id string) {
 	n.covers.Settle(now, func(r mesh.Region) bool { return n.whole(r, now) })
 	c, i := n.table.Get(id), n.info[id]
 	event := c != nil && i != nil && !i.Up
+	var said obj // built under mu, because the next answer changes both
 	if event {
 		i.Up, i.Since = true, now
 		n.changed.Store(true)
+		said = obj{"peer": i.Name, "id": id, "addr": c.IP.String(), "address": c.Used.Address, "transport": "https"}
 	}
 	n.armNow()
 	live := len(n.table.Live(now)) > 0
@@ -529,7 +531,7 @@ func (n *Node) up(id string) {
 		n.noteFirst("first_contact")
 	}
 	if event {
-		n.log("link_up", obj{"peer": i.Name, "id": id, "addr": c.IP.String(), "address": c.Used.Address, "transport": "https"})
+		n.log("link_up", said)
 	}
 }
 
@@ -544,14 +546,14 @@ func (n *Node) down(id string) {
 		n.regions.Lost(c.Region, n.table.Own())
 	}
 	i := n.info[id]
-	event := i != nil && i.Up
+	event, name := i != nil && i.Up, ""
 	if event {
-		i.Up, i.Since = false, now
+		i.Up, i.Since, name = false, now, i.Name
 		n.changed.Store(true)
 	}
 	n.mu.Unlock()
 	if event {
-		n.log("link_down", obj{"peer": i.Name, "id": id, "reason": "no_answer"})
+		n.log("link_down", obj{"peer": name, "id": id, "reason": "no_answer"})
 	}
 	if removed {
 		n.log("contact_lost", obj{"peer": n.nameLocked(id), "id": id})
