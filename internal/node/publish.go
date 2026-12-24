@@ -434,12 +434,13 @@ func (n *Node) publishKey(ctx context.Context, o *own, k *ownKey, fresh bool) (o
 // whether it did. Until then its node record states none, so the record has a new revision then.
 func (n *Node) choose(l *mesh.Lookup) bool {
 	n.mu.Lock()
-	if !n.choosing {
+	if !n.choosing || n.leaving.Load() { // leave holds the signing until its end, and withdraws the record anyway
 		n.mu.Unlock()
 		return false
 	}
 	r, ok := n.table.ChooseRegion(l)
 	n.choosing = !ok
+	n.changed.Store(true) // stored soon, so that a node that is killed now does not choose again
 	n.mu.Unlock()
 	if !ok {
 		return false

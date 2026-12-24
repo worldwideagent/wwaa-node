@@ -498,6 +498,11 @@ func (n *Node) learn(id string, a *answer) {
 	for _, p := range a.Near {
 		n.table.IntroduceBy(id, p, now)
 	}
+	n.places("region", id, now, func() {
+		if n.table.States(id, statedRegion(a.Found)) {
+			n.changed.Store(true)
+		}
+	})
 	if i := n.info[id]; i != nil {
 		i.Away = now.Sub(a.Found.Time("as_of"))
 		n.guard.Heard(id, a.Found.Time("as_of"), now, n.clock.Forward())

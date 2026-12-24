@@ -813,6 +813,20 @@ func (t *Table) Answered(id string, now time.Time) {
 	}
 }
 
+// States records the region in an answer of a proven node, nil when the answer states none, and tells whether it is another
+// one than before. The region of a contact is the one that its last answer states (section 2), so it can stand in another
+// list from now on. When it finds no place there, it is a former contact.
+func (t *Table) States(id string, r *Region) (changed bool) {
+	old := t.known(id)
+	if old == nil || old.Region == nil && r == nil || old.Region != nil && r != nil && *old.Region == *r {
+		return false
+	}
+	c := *old
+	c.Region = copyRegion(r)
+	t.settle(&c, old)
+	return true
+}
+
 // Failed records a question without a well-formed answer or an error code. The contact
 // loses its place after three or more in a row over at least 10 minutes (MSH-032), but
 // not while no other contact answers: then the fault is probably in the own connection.

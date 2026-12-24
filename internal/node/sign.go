@@ -75,6 +75,14 @@ func (n *Node) signRecords() error {
 	}
 	n.renew = now.Add(wwap.SlotLife)
 	n.mu.Unlock()
+	unsigned := false
+	defer func() {
+		if unsigned { // the record says something old, so it is due as soon as the node may sign again
+			n.mu.Lock()
+			n.renew = now
+			n.mu.Unlock()
+		}
+	}()
 	for _, o := range list {
 		// Only a start joins the mesh again. A command on a node that has left signs nothing new.
 		if o["type"] == "wwap.node" && n.cfg.Real && !n.running.Load() {
@@ -103,6 +111,7 @@ func (n *Node) signRecords() error {
 		}
 		r, fresh := n.current(o, now), false
 		same := r != nil && says(r, o)
+		unsigned = unsigned || may != nil && !same
 		if may == nil && !hold && (!same || !now.Before(n.renewAt(r)) || !n.self.signs(r)) {
 			var err error
 			fresh = true

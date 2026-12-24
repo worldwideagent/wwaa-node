@@ -7,6 +7,10 @@
 - **After sleep.** A computer that slept and wakes with the same address asks its contacts again at once. Before, this could take up to an hour. Tests cover it with a clock that is moved; nobody has tried it on a computer that really slept.
 - **Possible crash.** The lines `link_up` and `link_down` of the log read the name and the address of a contact while another answer could change them. In rare cases this could have ended the program. All versions before have this fault.
 - **Input that crashes the program.** When a record, an answer or a pack makes the program panic, the node now refuses that input, writes one line with its hash and goes on. Before, the node could stay silent for ever, because its central lock was not released. Only when a change of the record store had already begun does the node end itself, and the service starts it again.
+- **Region of a contact.** A node now takes over the region that a contact states in its latest answer. Before, it kept the region from the first proof until the next start, or none when the contact had not chosen yet.
+- **Leaving early.** A node that is told to leave before it has chosen its region no longer hangs.
+- **Clock doubts.** A region or address that changes while the node must not sign gets into its record as soon as it may sign again. Before, this could wait for the next renewal.
+- A node that is killed right after it chose its region keeps that choice.
 
 The first two differ from the draft of the standard that the README links to. They are meant for its next edition.
 
