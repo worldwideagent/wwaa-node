@@ -32,10 +32,10 @@ This page states plainly what this program cannot do, what it does not include y
   | Three hours later | 12% (23%) | 37% (46%) |
 
   - Each number is the mean of 5 runs with 20 per cent and of 7 or 8 runs with 30 per cent. Single runs differ a lot.
-  - The table counts versions that were published before the failure. A version published right after it is missed more often. In two earlier runs, five minutes after publication, about 4 in 10 searches missed it with 20 per cent dishonest nodes and about 8 in 10 with 30 per cent.
-  - In earlier runs with 300 nodes, versions from before the failure were found far more often. Versions published right after it were still missed by about 4 in 10 searches.
+  - The table counts versions that were published before the failure. A version published right after it is missed more often. In two earlier runs, five minutes after the version was signed, about 4 in 10 searches missed it with 20 per cent dishonest nodes and about 8 in 10 with 30 per cent. Three hours after signing it was still about 1 in 10 and 2 in 3.
+  - In earlier runs with 300 nodes, versions from before the failure were found far more often. Versions published right after it were still missed by about 4 in 10 searches five minutes after signing.
   - A network in which every node keeps all records, as 1,000 nodes with the default settings would, was not simulated this way.
-  - The simulation leaves out two late changes in how version 0.1.2 sorts its contacts. Nobody has measured what they change.
+  - The simulation is a separate, simplified program of the rules, not the node itself. Among other things it leaves out that a new node of version 0.1.2 offers its first record before it searches, and two late changes in how this version sorts its contacts. Nobody has measured what these differences change here.
   - The dishonest nodes used one known kind of attack. Other attacks can do more.
 - **A complete network cut.** No program can repair a network that is completely cut off, or reach across a country that disconnects itself from the outside network.
 - **Isolating a new node.** If every introduction card a new node receives comes from an attacker, the attacker can show it a false network or no contacts at all.
