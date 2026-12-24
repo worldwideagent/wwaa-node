@@ -196,9 +196,13 @@ func (n *Node) status() obj {
 			warnings = append(warnings, "STORE_FULL: the records of the key range of this node do not fit into its store. It holds a smaller range and copies less for others. If the computer has room, raise max_records or max_bytes in config.json and start the node again.")
 		}
 	}
+	unavail := []string{"directory", "mailbox", "keeper", "witness"}
+	if n.cfg.Directory {
+		unavail = []string{"mailbox", "keeper", "witness"}
+	}
 	return obj{"name": n.cfg.Name, "id": n.self.ID, "time": now.Format("2006-01-02T15:04:05.000Z"), "listen": n.listen,
 		"addresses": n.cfg.Addresses, "publishes_address": len(n.cfg.Addresses) > 0, "reached": reached, "somebody_reached": reached != nil,
-		"delegation_ends": delegationEnd, "warnings": warnings, "unavailable_roles": []string{"directory", "mailbox", "keeper", "witness"},
+		"delegation_ends": delegationEnd, "warnings": warnings, "unavailable_roles": unavail,
 		"uptime_s": int(time.Since(n.began).Seconds()), "peers": peers, "known": len(peers) + n.table.Candidates(),
 		"state": state, "reasons": reasons, "region": whole, "covers": n.covers.Covers(whole, now), "held": held, "held_by_issuer": issuers, "own": copies, "foreign": foreignCopies,
 		"storage": obj{"records": sum(held), "bytes": storedBytes, "max_records": n.cfg.MaxRecords, "max_bytes": n.cfg.MaxBytes},

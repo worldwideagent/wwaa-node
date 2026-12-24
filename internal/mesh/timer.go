@@ -16,7 +16,9 @@ const (
 	TaskParcel    = 4  // hand over one waiting parcel
 	TaskFetch     = 5  // fetch one object that it agreed to keep
 	TaskNear      = 6  // ask one random contact for `near` and try one new candidate
+	TaskDirectory = 7  // reconcile directory sets, sign heads, and exchange heads (MSH-036, MSH-041)
 
+	taskMax       = TaskDirectory
 	enoughLive    = 4
 	formerEvery   = 12
 	actionBytes   = 262144
@@ -46,8 +48,8 @@ func (t *Timer) Next(work map[int]bool, live int, _ *rand.Rand) (task int) {
 	} else if t.Odd = !t.Odd; t.Odd {
 		return TaskCandidate
 	}
-	for i := 1; i <= TaskNear; i++ {
-		task = (t.Last+i-1)%TaskNear + 1
+	for i := 1; i <= taskMax; i++ {
+		task = (t.Last+i-1)%taskMax + 1
 		if !work[task] {
 			continue
 		}

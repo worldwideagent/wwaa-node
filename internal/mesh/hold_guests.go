@@ -123,7 +123,7 @@ func (h *Holder) nextGuest(stay map[*item]bool) *item {
 		for len(h.guests.order) > 0 {
 			g := h.guests.order[0]
 			h.guests.order = h.guests.order[1:]
-			if !g.it.dropped && g.it.guest && g.it.Offered.Equal(g.offered) && !stay[g.it] {
+			if !g.it.dropped && g.it.guest && g.it.Offered.Equal(g.offered) && !stay[g.it] && !h.reserved(g.it, h.last) {
 				return g.it
 			}
 		}
