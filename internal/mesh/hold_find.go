@@ -207,6 +207,8 @@ func (h *Holder) pruneNonces(cutoff time.Time, limit int) {
 		if limit > 0 && popped >= limit {
 			return
 		}
+		was := h.changing
+		h.changing = true
 		e := h.popNonce()
 		if cur, ok := h.nonces[e.key]; ok && cur.Equal(e.until) {
 			delete(h.nonces, e.key)
@@ -215,6 +217,7 @@ func (h *Holder) pruneNonces(cutoff time.Time, limit int) {
 				delete(h.issuerNonces, iss)
 			}
 		}
+		h.changing = was
 	}
 }
 

@@ -73,14 +73,19 @@ func (n *Node) askAt(ctx context.Context, a mesh.Address, pins []string, expect 
 		f, _ := body["record"].(obj)
 		expect, _ = f["issuer"].(string)
 	}
-	n.mu.Lock()
-	got, err := mesh.CheckAnswer(rec, expect, body, n.hold, n.clock.Now())
-	n.mu.Unlock()
+	got, err := n.checkForeignAnswer(rec, expect, body, r.body, group(a, r.ip))
 	if err != nil {
 		return nil, err
 	}
 	purposeOf(ctx).load.answer(got)
 	return &answer{got, a, r}, nil
+}
+
+func (n *Node) checkForeignAnswer(q *wwap.Record, expect string, body obj, raw []byte, from string) (got *mesh.Answer, err error) {
+	if foreign(n, "find/answer", from, raw, true, func() { got, err = mesh.CheckAnswer(q, expect, body, n.hold, n.clock.Now()) }) {
+		err = wwap.Refuse(wwap.Malformed, "the answer panicked its reader")
+	}
+	return
 }
 
 // tryAttempt tracks one connection attempt permitted by mayTry.
@@ -454,7 +459,7 @@ func (n *Node) askNow(ctx context.Context, p mesh.Peer, q question) (*answer, er
 		if err == nil {
 			n.replied(att, p.ID, pins, got.Found)
 			n.up(p.ID)
-			n.learn(p.ID, got)
+			n.learn(p.ID, got, len(pins) > 0 || len(got.Found.Arr("signatures")) > 0)
 			return got, nil
 		}
 		if n.table.Now {
@@ -485,18 +490,39 @@ func (n *Node) askNow(ctx context.Context, p mesh.Peer, q question) (*answer, er
 }
 
 // learn takes the nodes named in `near` as candidates (MSH-025, MSH-032), and
-// notes the difference between the clocks (MSH-031).
-func (n *Node) learn(id string, a *answer) {
+// notes the difference between the clocks (MSH-031). sure is true when a pin or a signature shows that this node gave
+// the answer. Only then does it say in which region the contact is.
+func (n *Node) learn(id string, a *answer, sure bool) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	now := n.clock.Now()
 	for _, p := range a.Near {
 		n.table.IntroduceBy(id, p, now)
 	}
+	if sure {
+		n.movedTo(id, statedRegion(a.Found), now)
+	}
 	if i := n.info[id]; i != nil {
 		i.Away = now.Sub(a.Found.Time("as_of"))
 		n.guard.Heard(id, a.Found.Time("as_of"), now, n.clock.Forward())
 	}
+}
+
+// movedTo gives a contact the region that it states now. The region that loses it gets its check sooner (MSH-036).
+func (n *Node) movedTo(id string, r *mesh.Region, now time.Time) {
+	var before *mesh.Region
+	if c := n.table.Get(id); c != nil {
+		before = c.Region
+	}
+	n.places("region", id, now, func() {
+		if !n.table.States(id, r) {
+			return
+		}
+		n.changed.Store(true)
+		if c := n.table.Get(id); c == nil || !n.table.SameList(c.Region, before) {
+			n.regions.Lost(before, n.table.Own())
+		}
+	})
 }
 
 // prove is MSH-026 for a node whose identity is known, from a card, from `near` or
@@ -643,6 +669,7 @@ func (n *Node) proveAt(ctx context.Context, a mesh.Address, id, source string, a
 			}
 			return wwap.Refuse(wwap.SignatureInvalid, "the answer is not signed")
 		}
+		got.Found = signed.Found // what the first answer said about the node itself is not proved
 		if proofAtt.host != att.host {
 			// The first host did not prove id; the second host did.
 			n.tried(att)
@@ -686,11 +713,11 @@ func (n *Node) proven(rec *wwap.Record, at []mesh.Address, pins map[string][]str
 	var placed bool
 	n.places("proven", id, now, func() { placed = n.table.Proven(c, now) })
 	n.outside.answered(id, now)
-	n.offerLocked(got.Records, got.Evidence, group(used, got.ip), n.table.Sources(id), now)
-	name := i.Name
+	sources, name := n.table.Sources(id), i.Name
 	n.mu.Unlock()
+	n.offerLocked(got.Records, got.Evidence, group(used, got.ip), sources, now)
 	n.up(id)
-	n.learn(id, got)
+	n.learn(id, got, true)
 	n.log("proven", obj{"peer": name, "id": id, "address": used.Address, "placed": placed, "pin": matched})
 	n.publishSoon()
 }
@@ -708,15 +735,14 @@ func (n *Node) offerLocked(records []*wwap.Record, evidence obj, from string, so
 		for _, r := range part {
 			p.Records = append(p.Records, r.Obj)
 		}
-		for i, r := range n.hold.Offer(p, from, now) {
-			if r.Status == "kept" {
-				kept++
-				n.arrivedLocked(part[i], from, now)
-			}
-			if r.Status != "refused" {
-				n.nameIssuer(part[i], sources, from, now)
-			}
+		var results []mesh.Result
+		if foreign(n, "answer/offer", from, nil, true, func() {
+			now = n.clock.Now() // the lock was free since the last part
+			results = n.hold.Offer(p, from, now)
+		}) {
+			results = mesh.RefusePut(p)
 		}
+		kept += n.applyResults(results, from, sources, nil, now)
 	}
 	return kept
 }

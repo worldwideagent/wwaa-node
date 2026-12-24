@@ -1,4 +1,4 @@
-# Known limits of `wwaa-node` 0.1.1
+# Known limits of `wwaa-node` 0.1.2
 
 This page states plainly what this program cannot do, what it does not include yet, and what has not been proved.
 
@@ -9,14 +9,14 @@ This page states plainly what this program cannot do, what it does not include y
 - **Laboratory runs only.** The largest test had 310 running nodes on one test network. The node has never run on the open internet. Results for larger numbers come from simulations.
 - **Passing tests are no proof.** The program passes all 1,035 mesh cases and all 597 core cases that come with this draft of the standard. They check single rules. They do not cover every order of events in a running network, and the authors of the draft wrote them.
 - **A new node may take too large a region.** It chooses the size of its region once, after its first successful lookup, from all nodes that it knows by then. If many nodes join at the same moment through other new ones, most of them know fewer than 32 nodes. They take the whole key space and store more records than they need to.
-- **Draft protocol only.** Version 0.1.1 follows a draft of WWAP Mesh and refuses the `public` mesh.
+- **Draft protocol only.** Version 0.1.2 follows a draft of WWAP Mesh and refuses the `public` mesh.
 
 ## What this version does not implement
 
-- **Missing mesh roles:** `directory` (searching all records with filters), `mailbox` (holding messages for offline nodes), `keeper` (storing shared files and ledgers), and `witness` (recording events for others) are not active in `wwaa-node` 0.1.1.
+- **Missing mesh roles:** `directory` (searching all records with filters), `mailbox` (holding messages for offline nodes), `keeper` (storing shared files and ledgers), and `witness` (recording events for others) are not active in `wwaa-node` 0.1.2.
 - **Missing discovery and carriers:** local network discovery (multicast DNS) and other ways to carry records (such as DNS, radio, relays, or Bundle Protocol) are not included.
 - **No ledger or payments:** the KNC payment ledger and paid exchanges are not part of this program.
-- **No Windows:** version 0.1.1 runs on Linux and macOS.
+- **No Windows:** version 0.1.2 runs on Linux and macOS.
 - **Single transport:** nodes speak HTTPS over TCP with TLS 1.3 only. Alternative transports (QUIC, WebSocket, and direct TLS frame streams) are not active.
 
 ## What the protocol and program cannot stop
@@ -30,7 +30,8 @@ This page states plainly what this program cannot do, what it does not include y
 - **Loss of all copies.** A record stays available only while at least one honest node storing it, or the node that created it, still keeps a copy.
 - **Flooding one node.** Rate limits and store limits (default 100,000 records, 2 GiB of canonical record data, 4 MiB per HTTPS message with at most 1 MiB of records in one `put`, 20 requests per second per address for each operation, at most 256 open long-poll waits with 64 per address group and 8 per address, and at most 4,096 scheduled records of others) are meant to limit disk and memory use, but this code is not audited, journal cleanup can use more than twice the configured byte limit on disk, and a flood can still make a target node unusable.
 - **Traffic visibility.** The node does not hide IP addresses, connection times, or message sizes. Nodes responsible for a lookup key (such as a topic or node ID) learn what key was searched for.
-- **Captured servers and forced keys.** Someone who takes control of a running server can read its files and use its working key until that key expires (up to 390 days). The draft protocol defines a key revocation record, but version 0.1.1 has no command to create one. Nothing here protects against a compromised device or a person forced to hand over keys.
+- **Captured servers and forced keys.** Someone who takes control of a running server can read its files and use its working key until that key expires (up to 390 days). The draft protocol defines a key revocation record, but version 0.1.2 has no command to create one. Nothing here protects against a compromised device or a person forced to hand over keys.
+- **Program errors outside foreign input.** The node survives a program error only while it handles a record, an answer or a pack from somebody else. An error in its own timed work, too little memory or an endless loop still ends or stops it. A service that starts it again helps against the first two only.
 - **Truth of signed records.** A valid signature proves which identity signed a record. It does not prove that a listing or claim is honest or true.
 
 See section 15 of `mesh.md` in [wwaa-spec](https://github.com/worldwideagent/wwaa-spec) for the draft security and privacy notes of the protocol.

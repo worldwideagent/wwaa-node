@@ -293,8 +293,8 @@ func TestForeignRecordStaysInPublicationSchedule(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reopened.mu.Lock()
 	reopened.offerLocked([]*wwap.Record{rev2}, other.self.EvidenceSnapshot(), "peer", nil, reopened.clock.Now())
+	reopened.mu.Lock()
 	reopened.pruneForeignLocked(reopened.clock.Now()) // as before each turn, and every 10 seconds
 	reopened.mu.Unlock()
 	if hasForeign(reopened, foreign.rec.Digest()) {
@@ -1051,11 +1051,16 @@ func TestManyForeignRecordsHoldNothingUp(t *testing.T) {
 	if o, _ := n.nextKey(false); o == nil || !o.foreign {
 		t.Fatal("the records of others get no turn")
 	}
-	begin := time.Now()
-	for range 10 {
-		n.pruneForeignLocked(n.clock.Now())
+	took, limit := time.Hour, 50*time.Millisecond
+	if raceDetector {
+		limit *= 10
 	}
-	if took := time.Since(begin) / 10; len(n.records) != maxForeign+1 || took > 50*time.Millisecond {
+	for range 10 { // the fastest look counts, because other programs can only make one slower
+		begin := time.Now()
+		n.pruneForeignLocked(n.clock.Now())
+		took = min(took, time.Since(begin))
+	}
+	if len(n.records) != maxForeign+1 || took > limit {
 		t.Fatalf("a look at %d records took %v", len(n.records), took)
 	} else {
 		t.Logf("a look at %d records takes %v", len(n.records), took)
@@ -1112,8 +1117,8 @@ func TestMeshRevisionInheritsForeignSchedule(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	n.mu.Lock()
 	n.offerLocked([]*wwap.Record{newer}, other.self.EvidenceSnapshot(), "peer", nil, n.clock.Now())
+	n.mu.Lock()
 	n.pruneForeignLocked(n.clock.Now())
 	var replacement *own
 	for _, o := range n.records {

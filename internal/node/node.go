@@ -51,6 +51,9 @@ type Node struct {
 	count         Counters
 	began         time.Time
 	outMu         sync.Mutex
+	panicMu       sync.Mutex
+	imports       sync.Mutex // one import of the operator at a time: limit, offer and timetable belong together
+	panicAt       map[string]time.Time
 	stop          context.CancelFunc
 	ctx           context.Context
 	working       context.Context // the work of its own that a node does. It ends when the node leaves
@@ -186,7 +189,7 @@ func Open(cfg Config) (*Node, error) {
 	if err != nil {
 		return nil, err
 	}
-	n := &Node{cfg: cfg, rules: rules, mine: map[string]bool{}, began: time.Now(), uptime: machineUptime, ready: make(chan struct{}), begun: make(chan struct{}),
+	n := &Node{cfg: cfg, rules: rules, mine: map[string]bool{}, panicAt: map[string]time.Time{}, began: time.Now(), uptime: machineUptime, ready: make(chan struct{}), begun: make(chan struct{}),
 		info: map[string]*info{}, hands: map[string]*hand{}, trying: map[string]chan struct{}{}, asked: map[string]pause{}, silent: map[string]*quiet{}, readBack: map[string]time.Time{}, copies: map[string]*copyFrom{}, slotAt: map[string]time.Time{},
 		hosts: map[string]*hostLog{}, gone: map[string]bool{}, outside: newOutside(), arrived: make(chan struct{}), listen: cfg.Listen}
 	n.ctx, n.stop = context.WithCancel(context.Background())
@@ -217,12 +220,19 @@ func Open(cfg Config) (*Node, error) {
 	}
 	n.peaks = newPeaks(n.log)
 	n.client = NewClient(addr, cfg.Mesh, &n.count, n.peaks)
+	n.client.node = n
 	n.client.yield, n.client.opening, n.client.speed = rules.asked, n.opening, cfg.Speed
 	if cfg.DNS != "" || cfg.Real {
 		n.names = newNames(n, cfg.DNS)
 	}
-	if n.hold, err = mesh.OpenHolder(cfg.Dir, n.self.ID, cfg.Mesh, Policy(), n.rnd); err != nil {
+	if foreign(n, "open/journal", "store", nil, false, func() { n.hold, err = mesh.OpenHolder(cfg.Dir, n.self.ID, cfg.Mesh, Policy(), n.rnd) }) {
+		err = fmt.Errorf("%s cannot be read, its reader panicked; restore it from a backup, or move it away and join again with a card", filepath.Join(cfg.Dir, "records.jsonl"))
+	}
+	if err != nil {
 		return nil, err
+	}
+	n.hold.Panic = func(kind, group string, raw []byte, value any) {
+		noteForeign(n, "offer", group, kind, raw, value, false)
 	}
 	if cfg.Real {
 		n.hold.Limits.Records = cfg.MaxRecords
@@ -254,7 +264,10 @@ func Open(cfg Config) (*Node, error) {
 	n.goOn(stored.Young, last, now)
 	n.loadForeign(stored.Foreign, now)
 	n.table.IntakeRecords, n.table.EveryPath, n.table.Usable = rules.record, rules.every, n.usable
-	n.table.Now, n.hold.Now, n.covers.Now, n.client.now = cfg.Final, cfg.Final, cfg.Final, cfg.Final
+	n.hold.Now, n.covers.Now, n.client.now = cfg.Final, cfg.Final, cfg.Final
+	if cfg.Final {
+		n.table.UseNow()
+	}
 	if rules.now {
 		n.hurry = make(chan struct{}, 1)
 	}
@@ -297,7 +310,7 @@ func (n *Node) hasOwnInStore(now time.Time) bool {
 	}
 	for _, h := range n.hold.Records(time.Time{}) {
 		if b, ok := n.hold.Get(h.Name); ok {
-			if r, err := wwap.ParseRecord(b, ""); err == nil {
+			if r, err := foreignRecord(n, "open/store", "store", b, ""); err == nil {
 				if r.Str("issuer") == n.self.ID || mesh.IdentityOf(r) == n.self.ID || r.Str("identity") == n.self.ID {
 					return true
 				}
@@ -364,13 +377,15 @@ func empty[T any](list map[string]*T) bool {
 
 // save stores what has to survive a restart (MSH-029).
 func (n *Node) save() error {
-	n.mu.Lock()
-	n.prune()
-	now := n.clock.Now()
-	n.pruneForeignLocked(now)
-	t, err := n.table.MarshalJSON()
-	var b []byte
-	if err == nil {
+	var b, t []byte
+	var err error
+	if foreign(n, "save/state", "store", nil, true, func() {
+		n.prune()
+		now := n.clock.Now()
+		n.pruneForeignLocked(now)
+		if t, err = n.table.MarshalJSON(); err != nil {
+			return
+		}
 		f := stateFile{Table: t, Covers: n.covers, Timer: n.timer, Checks: n.checks, Guard: n.guard, Info: n.info, Hands: n.hands, ReadBack: n.readBack,
 			Moved: n.moved, Reached: n.reached, Stated: n.stated, Second: n.second, Hosts: n.hosts, Gone: n.gone, Heard: n.outside.heardUntil(now), Young: n.young, Choosing: n.choosing,
 			Foreign: n.foreignNamesLocked()}
@@ -378,8 +393,9 @@ func (n *Node) save() error {
 			f.Findable, f.Copies, f.Regions, f.FormerAt = n.findableNow(), n.copies, n.regions, n.formerAt
 		}
 		b, err = json.Marshal(f)
+	}) {
+		err = fmt.Errorf("the state panicked its writer")
 	}
-	n.mu.Unlock()
 	if err == nil {
 		err = writeFileMode(n.file(), b, n.cfg.Real)
 	}
@@ -454,6 +470,11 @@ func (n *Node) logReadable(ev string, more obj) {
 		text = fmt.Sprint(more["msg"])
 	case "error":
 		text = fmt.Sprintf("The node reported %v. Run status for the current state.", more["code"])
+	case "foreign_panic":
+		text = fmt.Sprintf("Foreign input caused %v at %v for %v (group %v, SHA-256 %v).", more["panic"], more["place"], more["kind"], more["group"], more["sha256"])
+		if more["fatal"] == true {
+			text += fmt.Sprintf(" Stopping because the store in %v may be half changed. The last change was not written, so restarting is safe. If startup fails again, restore records.jsonl from a backup, or move it away and join again with a card.", more["folder"])
+		}
 	case "leaving":
 		text = "The node is publishing withdrawals."
 	case "left":

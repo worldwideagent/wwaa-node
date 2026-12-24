@@ -321,7 +321,10 @@ func (s *server) answerFind(w http.ResponseWriter, r *http.Request) (obj, error)
 	if err := s.take("find", address, group, n.cfg.Rate); err != nil {
 		return nil, err
 	}
-	m, err := wwap.ParseMessage(b, "wwap.find", 0)
+	var m *wwap.Message
+	if foreign(n, "find/parse", group, b, false, func() { m, err = wwap.ParseMessage(b, "wwap.find", 0) }) {
+		return nil, wwap.Refuse(wwap.Malformed, "the question panicked its reader")
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -339,7 +342,10 @@ func (s *server) answerFind(w http.ResponseWriter, r *http.Request) (obj, error)
 		if d := now.Sub(q.Time("issued_at")); d > wwap.Skew || d < -wwap.Skew {
 			return nil, &wwap.Error{Code: wwap.NotCurrent, Msg: "the question is more than 300 seconds from the clock of the receiver", ProviderTime: now}
 		}
-		if err := s.checkAsker(m, asker); err != nil {
+		if foreign(n, "find/evidence", group, b, false, func() { err = s.checkAsker(m, asker) }) {
+			return nil, wwap.Refuse(wwap.Malformed, "the evidence panicked its reader")
+		}
+		if err != nil {
 			return nil, err
 		}
 	}
@@ -448,22 +454,25 @@ func (s *server) look(ctx context.Context, q *wwap.Record, asker, address string
 		}
 	}()
 	for first := true; ; first = false {
-		n.mu.Lock()
-		now := n.clock.Now()
 		var (
 			found    obj
 			with     []obj
 			evidence obj
 			err      error
+			arrived  chan struct{}
 		)
-		if first {
-			found, with, evidence, err = n.hold.Find(q, asker, n.table.Near(region, now), n.covers.Covers(region, now), now)
-		} else {
-			found, with, evidence, err = n.hold.FindAgain(q, asker, n.table.Near(region, now), n.covers.Covers(region, now), now)
+		if foreign(n, "find/store", "store", nil, true, func() {
+			now := n.clock.Now()
+			if first {
+				found, with, evidence, err = n.hold.Find(q, asker, n.table.Near(region, now), n.covers.Covers(region, now), now)
+			} else {
+				found, with, evidence, err = n.hold.FindAgain(q, asker, n.table.Near(region, now), n.covers.Covers(region, now), now)
+			}
+			arrived = n.arrived
+			at = n.outside.moment(now)
+		}) {
+			err = wwap.Refuse(wwap.Malformed, "stored foreign bytes panicked their reader")
 		}
-		arrived := n.arrived
-		at = n.outside.moment(now)
-		n.mu.Unlock()
 		if err != nil {
 			return nil, nil, nil, at, err
 		}
@@ -533,10 +542,9 @@ func (s *server) get(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := r.PathValue("algorithm") + ":" + r.PathValue("hex")
-	s.n.mu.Lock()
-	b, ok := s.n.hold.Get(name)
-	s.n.mu.Unlock()
-	if !ok {
+	var b []byte
+	var ok bool
+	if foreign(s.n, "get/store", group, []byte(name), true, func() { b, ok = s.n.hold.Get(name) }) || !ok {
 		refuse(w, wwap.Refuse(wwap.NotHeld, "not here"))
 		return
 	}
@@ -566,35 +574,36 @@ func (s *server) answerPut(w http.ResponseWriter, r *http.Request) (obj, error) 
 	if err := s.take("put", address, group, s.n.cfg.Rate); err != nil {
 		return nil, err
 	}
-	v, err := wwap.ParseStrictDepth(b, wwap.MaxDepth+wwap.MessageLevels)
-	if err != nil {
-		return nil, err
+	var v any
+	var p mesh.Put
+	if foreign(s.n, "put/parse", group, b, false, func() {
+		if v, err = wwap.ParseStrictDepth(b, wwap.MaxDepth+wwap.MessageLevels); err == nil {
+			p, err = mesh.ParsePut(v)
+		}
+	}) {
+		err = wwap.Refuse(wwap.Malformed, "the put panicked its reader")
 	}
-	p, err := mesh.ParsePut(v)
 	if err != nil {
 		return nil, err
 	}
 	s.n.heardFrom(address)
-	s.n.mu.Lock()
-	now := s.n.clock.Now()
-	results := s.n.hold.Offer(p, group, now)
-	var sources []string
-	if c := s.n.table.AtHost(address); c != nil { // an offer names no sender, so only the address tells that a contact made it
-		sources = slices.Clone(c.Sources)
-	}
-	s.n.mu.Unlock()
-	list := make([]any, 0, len(results))
-	for i, x := range results {
-		if x.Status != "refused" && i < len(p.Records) {
-			if rec, err := wwap.CheckRecord(p.Records[i], ""); err == nil {
-				s.n.mu.Lock()
-				if x.Status == "kept" {
-					s.n.arrivedLocked(rec, group, now)
-				}
-				s.n.nameIssuer(rec, sources, group, now)
-				s.n.mu.Unlock()
-			}
+	var (
+		now     time.Time
+		sources []string
+		results []mesh.Result
+	)
+	if foreign(s.n, "put/offer", group, b, true, func() {
+		now = s.n.clock.Now()
+		if c := s.n.table.AtHost(address); c != nil { // an offer names no sender, so only the address tells that a contact made it
+			sources = slices.Clone(c.Sources)
 		}
+		results = s.n.hold.Offer(p, group, now)
+	}) {
+		results = mesh.RefusePut(p)
+	}
+	s.n.applyResults(results, group, sources, b, now)
+	list := make([]any, 0, len(results))
+	for _, x := range results {
 		list = append(list, obj{"name": x.Name, "status": x.Status, "code": text(x.Code), "known": text(x.Known)})
 	}
 	return obj{"results": list, "held": nil, "evidence": emptyEvidence()}, nil
@@ -644,7 +653,8 @@ func (n *Node) get(ctx context.Context, p mesh.Peer, name string) ([]byte, error
 			return r.body, nil
 		}
 		if err == nil {
-			v, _ := wwap.ParseStrict(r.body)
+			var v any
+			foreign(n, "get/error", group(a, r.ip), r.body, false, func() { v, _ = wwap.ParseStrict(r.body) })
 			o, _ := v.(obj)
 			if err := refused(o); isRefusal(err) {
 				if n.table.Now {

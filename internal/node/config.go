@@ -75,16 +75,19 @@ func JoinName(name string) (string, []byte, error) {
 	if err != nil {
 		return "", nil, fmt.Errorf("the card or pack cannot be read: %w", err)
 	}
-	if r, err := wwap.ParseRecord(b, "wwap.card"); err == nil {
+	if r, err := foreignRecord(nil, "join/card", "operator", b, "wwap.card"); err == nil {
 		return r.Str("mesh"), b, nil
 	}
-	puts, _, _, err := mesh.ReadPack(b)
+	var puts []mesh.Put
+	if foreign(nil, "join/pack", "operator", b, false, func() { puts, _, _, err = mesh.ReadPack(b) }) {
+		err = wwap.Refuse(wwap.Malformed, "the pack panicked its reader")
+	}
 	if err != nil {
 		return "", nil, fmt.Errorf("the file is neither a valid card nor a readable pack; ask for another copy: %w", err)
 	}
 	for _, p := range puts {
 		for _, o := range p.Records {
-			if r, err := wwap.CheckRecord(o, "wwap.card"); err == nil {
+			if r, err := foreignCheck(nil, "join/record", "operator", o, "wwap.card"); err == nil {
 				return r.Str("mesh"), b, nil
 			}
 		}
@@ -123,8 +126,8 @@ func (n *Node) joinSaved() error {
 }
 
 func (n *Node) takePackOrCard(b []byte) error {
-	if _, err := wwap.ParseRecord(b, "wwap.card"); err == nil {
-		puts, err := mesh.FillPuts([]obj{mustRecord(b)}, nil, func([]string) obj { return emptyEvidence() })
+	if r, err := foreignRecord(n, "take/card", "operator", b, "wwap.card"); err == nil {
+		puts, err := mesh.FillPuts([]obj{r.Obj}, nil, func([]string) obj { return emptyEvidence() })
 		if err != nil {
 			return err
 		}
@@ -135,14 +138,6 @@ func (n *Node) takePackOrCard(b []byte) error {
 		return n.takePack(out.Bytes())
 	}
 	return n.takePack(b)
-}
-
-func mustRecord(b []byte) obj {
-	r, err := wwap.ParseRecord(b, "wwap.card")
-	if err != nil {
-		return nil
-	}
-	return r.Obj
 }
 
 func keyReminder(dir string, now time.Time) string {

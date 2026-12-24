@@ -135,6 +135,23 @@ func NewTable(self, mesh string, own *Region, rnd *rand.Rand) *Table {
 	return t
 }
 
+// UseNow switches to the present rules. A contact without a region then stands in the list of the own region, also one that
+// was read from the disk before.
+func (t *Table) UseNow() {
+	t.Now = true
+	bare := t.places[bareList]
+	if bare == nil {
+		return
+	}
+	delete(t.places, bareList)
+	if t.places[ownList] == nil {
+		t.places[ownList] = &placeList{groups: map[string]int{}}
+	}
+	for _, c := range bare.contacts {
+		t.places[ownList].add(c)
+	}
+}
+
 func (t *Table) clear(own *Region) {
 	t.own = copyRegion(own)
 	t.contacts, t.places, t.groups, t.aged = map[string]*Contact{}, map[int]*placeList{}, map[string]int{}, nil
@@ -223,6 +240,9 @@ func (t *Table) size(list int) int {
 		return neighbourPlaces
 	}
 }
+
+// SameList tells whether contacts with these two regions stand in the same list.
+func (t *Table) SameList(a, b *Region) bool { return t.listOf(a) == t.listOf(b) }
 
 // limited tells whether this node applies the group limit (section 2).
 func (t *Table) limited() bool { return len(t.groups) >= groupsForLimit }
@@ -789,6 +809,12 @@ func (t *Table) settle(c, old *Contact) bool {
 			t.put(list, held) // the same place, whatever the group limit says now
 			return true
 		}
+		t.groups[held.Group]++ // it is still a contact while it looks for another place
+		defer func() {
+			if t.groups[held.Group]--; t.groups[held.Group] <= 0 {
+				delete(t.groups, held.Group)
+			}
+		}()
 	}
 	if t.place(c) {
 		t.former.remove(c.ID)
@@ -811,6 +837,20 @@ func (t *Table) Answered(id string, now time.Time) {
 	if c := t.known(id); c != nil {
 		c.Answered, c.Fails, c.Unanswered, c.Retry = now, nil, 0, time.Time{}
 	}
+}
+
+// States records the region in an answer of a proven node, nil when the answer states none, and tells whether it is another
+// one than before. The region of a contact is the one that its last answer states (section 2), so it can stand in another
+// list from now on. When it finds no place there, it is a former contact.
+func (t *Table) States(id string, r *Region) (changed bool) {
+	old := t.known(id)
+	if old == nil || old.Region == nil && r == nil || old.Region != nil && r != nil && *old.Region == *r {
+		return false
+	}
+	c := *old
+	c.Region = copyRegion(r)
+	t.settle(&c, old)
+	return true
 }
 
 // Failed records a question without a well-formed answer or an error code. The contact

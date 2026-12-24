@@ -136,10 +136,11 @@ func (v *verifier) check(r *wwap.Record) string {
 	s := v.known[id]
 	if s == nil {
 		s = wwap.NewStore(Policy())
-		v.known[id] = s
-		v.n.mu.Lock()
-		all := v.n.hold.EvidenceFor(id)
-		v.n.mu.Unlock()
+		all := func() obj {
+			v.n.mu.Lock()
+			defer v.n.mu.Unlock()
+			return v.n.hold.EvidenceFor(id)
+		}()
 		e, err := wwap.ParseEvidence(all)
 		if err == nil {
 			err = s.Merge(e, v.now)
@@ -147,6 +148,7 @@ func (v *verifier) check(r *wwap.Record) string {
 		if err != nil {
 			v.wrong[id] = wwap.CodeOf(err)
 		}
+		v.known[id] = s // only now, because reading the evidence can panic
 	}
 	if code := v.wrong[id]; code != "" {
 		return code
@@ -327,7 +329,7 @@ func watchLine(ctx context.Context) (_ context.Context, early, done func()) {
 func (n *Node) rememberOutside(heard map[string]time.Time, now time.Time) {
 	for _, h := range n.hold.Records(now) {
 		if b, ok := n.hold.Get(h.Name); ok {
-			if r, err := wwap.ParseRecord(b, ""); err == nil && r.Obj["withdrawn"] == true {
+			if r, err := foreignRecord(n, "outside/store", "store", b, ""); err == nil && r.Obj["withdrawn"] == true {
 				n.outside.withdrawn(r)
 			}
 		}

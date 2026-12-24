@@ -20,9 +20,15 @@ type batch struct {
 	own    bool   // the records are of this node or of an agent that it serves
 	shelf  *Shelf // listed book of a consent, nil for an ordinary put
 	now    time.Time
+	last   *wwap.Record
+	bytes  []byte
+	name   string
 }
 
 func (h *Holder) newBatch(evidence map[string]any, now time.Time) *batch {
+	if OfferTestHook != nil {
+		OfferTestHook("newBatch", nil, false)
+	}
 	b := &batch{h: h, raw: map[string]map[string][]map[string]any{}, broken: map[string]error{},
 		stores: map[string]*wwap.Store{}, faults: map[string]error{}, now: now}
 	for _, list := range evidenceOrder {
@@ -150,13 +156,104 @@ func (h *Holder) offerWithShelf(p Put, group string, now time.Time, shelf *Shelf
 	b.group, b.shelf = group, shelf
 	var out []Result
 	for _, m := range p.Records {
-		out = append(out, b.offer(m))
+		b.last, b.bytes, b.name = nil, nil, ""
+		kind, _ := m["type"].(string)
+		out = append(out, b.safe(p, len(out), kind, m, nil, func() Result { return b.offer(m) }))
 	}
 	for _, o := range p.Objects {
-		out = append(out, h.offerObject(o, group, now))
+		b.last, b.bytes, b.name = nil, o, ""
+		out = append(out, b.safe(p, len(out), "object", nil, o, func() Result { return h.offerObject(o, group, now) }))
 	}
 	if err := h.log.flush(); err != nil {
 		return unwritten(p)
+	}
+	return out
+}
+
+var OfferTestHook func(kind string, raw []byte, changing bool) // assigned only by tests
+
+// StorePanic says that an offer panicked after its store change began.
+type StorePanic struct {
+	Kind, Group string
+	Raw         []byte
+	Value       any
+}
+
+// safe refuses one object whose checks panic. A panic during a change remains fatal.
+func (b *batch) safe(put Put, at int, kind string, m map[string]any, raw []byte, work func() Result) (out Result) {
+	h := b.h
+	if kind != "object" && !publicTypes[kind] {
+		kind = "unknown"
+	}
+	bytesOf := func() []byte {
+		if raw == nil && b.bytes != nil {
+			raw = b.bytes
+		}
+		if raw == nil && m != nil {
+			raw, _ = wwap.Canonical(m)
+		}
+		return raw
+	}
+	defer func() {
+		if p := recover(); p != nil {
+			changing := h.changing
+			data, name := raw, b.name
+			func() {
+				defer func() { _ = recover() }()
+				data = bytesOf()
+			}()
+			if name == "" && m != nil {
+				func() {
+					defer func() { _ = recover() }()
+					if OfferTestHook != nil {
+						OfferTestHook("digest", data, false)
+					}
+					name, _ = wwap.RecordDigest(m)
+				}()
+			}
+			if name == "" {
+				func() {
+					defer func() { _ = recover() }()
+					if names := put.Names(); at < len(names) {
+						name = names[at]
+					}
+				}()
+			}
+			if name == "" {
+				name = wwap.RawDigest(data)
+			}
+			b.stores, b.faults = map[string]*wwap.Store{}, map[string]error{}
+			if changing {
+				panic(StorePanic{kind, b.group, data, p})
+			}
+			h.changing = false
+			if h.Panic != nil {
+				h.Panic(kind, b.group, data, p)
+			}
+			out = refusal(name, wwap.Refuse(wwap.NotWanted, "the object panicked its reader"), "")
+		}
+	}()
+	if OfferTestHook != nil {
+		OfferTestHook(kind, bytesOf(), false)
+	}
+	out = work()
+	out.Record = b.last
+	return out
+}
+
+// RefusePut refuses every object after a put panicked before changing the store.
+func RefusePut(p Put) (out []Result) {
+	var names []string
+	func() {
+		defer func() { _ = recover() }()
+		names = p.Names()
+	}()
+	for range len(p.Records) + len(p.Objects) {
+		name := wwap.RawDigest(nil)
+		if i := len(out); i < len(names) && names[i] != "" {
+			name = names[i]
+		}
+		out = append(out, refusal(name, wwap.Refuse(wwap.NotWanted, "the put panicked its reader"), ""))
 	}
 	return out
 }
@@ -173,7 +270,8 @@ func unwritten(p Put) (out []Result) {
 // period, mark, rate, evidence, signature.
 func (b *batch) offer(m map[string]any) Result {
 	h, now := b.h, b.now
-	r, name, _, err := parsePublic(m)
+	r, name, raw, err := parsePublic(m)
+	b.last, b.bytes, b.name = r, raw, name
 	if err != nil {
 		return refusal(name, err, "")
 	}
@@ -230,7 +328,13 @@ func (b *batch) offer(m map[string]any) Result {
 		}
 		paper, err := PaperOf(r.Obj)
 		if err == nil {
+			was := h.changing
+			h.changing = true
+			if OfferTestHook != nil {
+				OfferTestHook("shelf.Admit", nil, true)
+			}
 			err = b.shelf.Admit(paper, nil)
+			h.changing = was
 		}
 		if err != nil {
 			return refusal(name, err, "")
@@ -245,7 +349,13 @@ func (b *batch) offer(m map[string]any) Result {
 	}
 	if err := b.add(fresh, state); err != nil {
 		if consent != nil {
+			was := h.changing
+			h.changing = true
+			if OfferTestHook != nil {
+				OfferTestHook("shelf.forget", nil, true)
+			}
 			b.shelf.forget(consent)
+			h.changing = was
 		}
 		return refusal(name, err, "")
 	}
@@ -303,7 +413,10 @@ func (b *batch) verify(r *wwap.Record) (*verified, error) {
 	}
 	if err == nil && v.stored && b.h.items[r.Digest()] == nil {
 		if err = b.keepStored(r, s); err == nil {
+			was := b.h.changing
+			b.h.changing = true           // the delegation is stored already
 			b.h.renewRights(id, s, b.now) // it can be a longer delegation for the same key
+			b.h.changing = was
 		}
 	}
 	return v, err
@@ -368,7 +481,9 @@ func (b *batch) mergeOne(r *wwap.Record, s *wwap.Store) error {
 // chain has no gap. What the news say about rights holds also without room for them
 // (MSH-007).
 func (b *batch) learn(id string, s *wwap.Store) {
-	h, news := b.h, false
+	h, news, was, begun := b.h, false, b.h.changing, b.h.begun
+	// When something of the evidence was stored, the change ends only when the rights are renewed.
+	mark := func() { h.changing = was || h.begun > begun }
 	p := h.party(id)
 	ev := s.EvidenceOf(id)
 	gap := int64(1) << 62
@@ -381,6 +496,7 @@ func (b *batch) learn(id string, s *wwap.Store) {
 			if b.keepEvidence(r) != nil {
 				b.rememberRevocation(r) // WIR-021: remember verified revocations even when the store is full
 			}
+			mark()
 			continue
 		}
 		if n := sequence(r, "sequence"); n >= gap || b.keepEvidence(r) != nil {
@@ -389,17 +505,26 @@ func (b *batch) learn(id string, s *wwap.Store) {
 				h.commit(&change{Floor: map[string]int64{id: n}}, nil, false) // WIR-021: the state before it is over
 			}
 		}
+		mark()
 		if id == h.self && !b.own { // MSH-064, for a key change
+			was := h.changing
+			h.changing = true
+			if OfferTestHook != nil {
+				OfferTestHook("ahead", nil, true)
+			}
 			h.ahead = r
+			h.changing = was
 		}
 	}
 	if s.Ended(id) && h.parties[id] != nil && !h.parties[id].ended {
 		h.commit(&change{Ended: map[string]int64{id: h.parties[id].floor}}, nil, false)
+		mark()
 		news = true
 	}
 	if news {
 		h.renewRights(id, s, b.now)
 	}
+	h.changing = was
 }
 
 func (b *batch) keepEvidence(r *wwap.Record) error {
@@ -450,11 +575,14 @@ func (b *batch) rememberRevocation(r *wwap.Record) {
 }
 
 // renewRights looks again at the records of an identity after a change of its
-// evidence (MSH-007). No signature is checked again.
+// evidence (MSH-007). No signature is checked again. The caller marks the change when it has stored something.
 func (h *Holder) renewRights(id string, s *wwap.Store, now time.Time) {
 	p := h.parties[id]
 	if p == nil {
 		return
+	}
+	if OfferTestHook != nil {
+		OfferTestHook("rights", nil, h.changing)
 	}
 	news, right := map[string]time.Time{}, s.Rights(id, now)
 	for _, l := range p.rest {
@@ -522,7 +650,13 @@ func (b *batch) add(v *verified, state string) error {
 	it.Own, it.SignedBy = b.own || it.Issuer == h.self, v.keys
 	it.Right = v.store.RightUntil(it.Type, it.Issuer, it.SignedBy, it.Slot != "", b.now)
 	if it.Issuer == h.self && it.Slot != "" && !b.own { // MSH-064
+		was := h.changing
+		h.changing = true
+		if OfferTestHook != nil {
+			OfferTestHook("ahead", nil, true)
+		}
 		h.ahead = v.r
+		h.changing = was
 	}
 	c := &change{Add: it}
 	var gone []*item

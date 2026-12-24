@@ -15,7 +15,7 @@ import (
 
 var errClosing = errors.New("the node is stopping")
 
-const closeWaitLimit = 10 * time.Second
+var closeWaitLimit = 10 * time.Second // changed only by race_on_test.go
 
 // OpenReal opens configured state without starting listeners, background work, or signing.
 // Clock doubt, second-copy blocks, and ended delegations do not prevent opening so status,
@@ -77,11 +77,13 @@ func (n *Node) Pack() ([]byte, error) {
 	return n.pack()
 }
 
-func PackStatus(b []byte) (string, error) {
-	if _, err := wwap.ParseRecord(b, "wwap.card"); err == nil {
+func PackStatus(b []byte) (status string, err error) {
+	if _, err := foreignRecord(nil, "status/card", "operator", b, "wwap.card"); err == nil {
 		return "card", nil
 	}
-	_, status, _, err := mesh.ReadPack(b)
+	if foreign(nil, "status/pack", "operator", b, false, func() { _, status, _, err = mesh.ReadPack(b) }) {
+		err = wwap.Refuse(wwap.Malformed, "the pack panicked its reader")
+	}
 	return status, err
 }
 

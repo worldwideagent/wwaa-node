@@ -42,7 +42,7 @@ const ownNewer = "OWN_RECORD_NEWER"
 
 // signRecords signs what is new in the own node record and in the listing with the lab name, and what is old enough
 // for the next revision. While the node must not sign, it goes on with the records that it has.
-func (n *Node) signRecords() error {
+func (n *Node) signRecords() (err error) {
 	n.signing.Lock()
 	defer n.signing.Unlock()
 	if n.leaving.Load() {
@@ -75,6 +75,20 @@ func (n *Node) signRecords() error {
 	}
 	n.renew = now.Add(wwap.SlotLife)
 	n.mu.Unlock()
+	unsigned, again := false, time.Time{}
+	defer func() {
+		if err != nil && may == nil { // a full disk, for example. Not at once, or it would sign the whole time
+			again = now.Add(newAddress)
+		}
+		n.mu.Lock()
+		defer n.mu.Unlock()
+		switch {
+		case unsigned: // the record says something old, so it is due as soon as the node may sign, whatever the clock says until then
+			n.renew = time.Time{}
+		case !again.IsZero() && again.Before(n.renew):
+			n.renew = again
+		}
+	}()
 	for _, o := range list {
 		// Only a start joins the mesh again. A command on a node that has left signs nothing new.
 		if o["type"] == "wwap.node" && n.cfg.Real && !n.running.Load() {
@@ -89,7 +103,9 @@ func (n *Node) signRecords() error {
 			if cur := n.current(o, now); cur != nil && cur.Obj["listed"] != false {
 				switch {
 				case cur.Obj["withdrawn"] == true && now.Sub(cur.Time("issued_at")) < newAddress:
-					hold = true
+					hold, again = true, cur.Time("issued_at").Add(newAddress)
+				case cur.Obj["withdrawn"] == true && n.unheard(cur): // others may still show the public record
+					hold, again = true, now.Add(newAddress)
 				case cur.Obj["withdrawn"] == true:
 				case may != nil:
 					hold = true
@@ -97,14 +113,14 @@ func (n *Node) signRecords() error {
 					if err := n.withdrawPublicNode(now); err != nil {
 						return err
 					}
-					hold = true
+					hold, again = true, now.Add(newAddress)
 				}
 			}
 		}
 		r, fresh := n.current(o, now), false
 		same := r != nil && says(r, o)
+		unsigned = unsigned || may != nil && !same
 		if may == nil && !hold && (!same || !now.Before(n.renewAt(r)) || !n.self.signs(r)) {
-			var err error
 			fresh = true
 			if r, err = n.signSlot(o, !same); err != nil {
 				return err
@@ -118,6 +134,18 @@ func (n *Node) signRecords() error {
 		}
 	}
 	return may
+}
+
+// unheard tells whether this run publishes an own record of which it knows no copy at another node yet.
+func (n *Node) unheard(r *wwap.Record) bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	for _, o := range n.records {
+		if !o.foreign && o.rec.Digest() == r.Digest() {
+			return !slices.ContainsFunc(o.keys, func(k *ownKey) bool { return len(k.known) > 0 })
+		}
+	}
+	return false
 }
 
 // withdrawPublicNode signs the withdrawal of the public node record. listed stays true (MSH-008).
@@ -215,7 +243,7 @@ func (n *Node) current(o obj, now time.Time) (best *wwap.Record) {
 	}
 	for _, name := range mark.Names {
 		if b, ok := n.hold.Get(name); ok {
-			if r, err := wwap.ParseRecord(b, ""); err == nil {
+			if r, err := foreignRecord(n, "own/store", "store", b, ""); err == nil {
 				return r
 			}
 		}
@@ -244,9 +272,14 @@ func (n *Node) loadHeldOwn(now time.Time) {
 
 // keepOwn puts an own record into the store and into the list of what has to be findable. The keys that only the
 // earlier revision had get the new one too (MSH-035). signed is false for a record from before the start.
-func (n *Node) keepOwn(r *wwap.Record, signed bool) error {
-	n.mu.Lock()
-	defer n.mu.Unlock()
+func (n *Node) keepOwn(r *wwap.Record, signed bool) (err error) {
+	if foreign(n, "own/keep", "own", nil, true, func() { err = n.keepOwnLocked(r, signed) }) {
+		err = fmt.Errorf("keeping the own record panicked")
+	}
+	return err
+}
+
+func (n *Node) keepOwnLocked(r *wwap.Record, signed bool) error {
 	if at := n.renewAt(r); at.Before(n.renew) && r.Obj["withdrawn"] != true { // a withdrawal is not renewed: the text says nothing
 		n.renew = at
 	}

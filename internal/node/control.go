@@ -137,7 +137,7 @@ func (n *Node) status() obj {
 		size := 0
 		if b, ok := n.hold.Get(h.Name); ok {
 			size = len(b)
-			if r, err := wwap.ParseRecord(b, ""); err == nil {
+			if r, err := foreignRecord(n, "status/store", "store", b, ""); err == nil {
 				issuer = cmp.Or(r.Str("issuer"), identityIn(r.Obj), "none")
 			}
 		}
@@ -259,34 +259,40 @@ const packMost = 512 // records in a pack for the lab
 // pack writes what a carrier takes along: the own records first, then a card of
 // the contacts known longest, then other records of the store.
 func (n *Node) pack() ([]byte, error) {
-	n.mu.Lock()
-	now := n.clock.Now()
-	var records []obj
-	seen := map[string]bool{}
-	add := func(name string) {
-		if b, ok := n.hold.Get(name); ok && !seen[name] {
-			if r, err := wwap.ParseRecord(b, ""); err == nil && !unlistedNode(r) && len(records) < packMost { // MSH-008: a pack passes records on
-				seen[name] = true
-				records = append(records, r.Obj)
+	var (
+		puts []mesh.Put
+		err  error
+	)
+	if foreign(n, "pack/store", "store", nil, true, func() {
+		now := n.clock.Now()
+		var records []obj
+		seen := map[string]bool{}
+		add := func(name string) {
+			if b, ok := n.hold.Get(name); ok && !seen[name] {
+				if r, err := foreignRecord(n, "pack/stored", "store", b, ""); err == nil && !unlistedNode(r) && len(records) < packMost { // MSH-008: a pack passes records on
+					seen[name] = true
+					records = append(records, r.Obj)
+				}
 			}
 		}
-	}
-	for _, o := range n.records {
-		add(o.rec.Digest())
-	}
-	held := n.hold.Records(now)
-	sort.SliceStable(held, func(i, j int) bool { return held[i].Type == "wwap.node" && held[j].Type != "wwap.node" })
-	for _, h := range held {
-		if h.Type == "wwap.node" || h.Type == "wwap.listing" {
-			add(h.Name)
+		for _, o := range n.records {
+			add(o.rec.Digest())
 		}
+		held := n.hold.Records(now)
+		sort.SliceStable(held, func(i, j int) bool { return held[i].Type == "wwap.node" && held[j].Type != "wwap.node" })
+		for _, h := range held {
+			if h.Type == "wwap.node" || h.Type == "wwap.listing" {
+				add(h.Name)
+			}
+		}
+		if card := n.card(now); len(card["peers"].([]any)) > 0 {
+			records = append(records, card)
+		}
+		evidence := func(signers []string) obj { return n.hold.EvidenceFor(signers...) }
+		puts, err = mesh.FillPuts(records, nil, evidence)
+	}) {
+		return nil, wwap.Refuse(wwap.Malformed, "stored foreign bytes panicked while building pack")
 	}
-	if card := n.card(now); len(card["peers"].([]any)) > 0 {
-		records = append(records, card)
-	}
-	evidence := func(signers []string) obj { return n.hold.EvidenceFor(signers...) }
-	puts, err := mesh.FillPuts(records, nil, evidence)
-	n.mu.Unlock()
 	if err != nil {
 		return nil, err
 	}
@@ -327,10 +333,17 @@ func (n *Node) card(now time.Time) obj {
 // takePack reads a pack that somebody brought. Its records are checked like any
 // others, and everybody whom it introduces has the pack as source.
 func (n *Node) takePack(b []byte) error {
-	puts, status, _, err := mesh.ReadPack(b)
+	var puts []mesh.Put
+	var status string
+	var err error
+	if foreign(n, "pack/parse", "pack", b, false, func() { puts, status, _, err = mesh.ReadPack(b) }) {
+		return wwap.Refuse(wwap.Malformed, "the pack panicked its reader")
+	}
 	if err != nil {
 		return err
 	}
+	n.imports.Lock()
+	defer n.imports.Unlock()
 	source := "pack " + wwap.RawDigest(b)[:32]
 	kept, introduced, scheduled := 0, 0, false
 	var fresh []mesh.Peer
@@ -339,7 +352,7 @@ func (n *Node) takePack(b []byte) error {
 		var cards []obj
 		for _, o := range p.Records {
 			t, _ := o["type"].(string)
-			r, err := wwap.CheckRecord(o, t)
+			r, err := foreignCheck(n, "pack/record", "pack", o, t)
 			switch {
 			case err != nil:
 			case t == "wwap.card":
@@ -348,49 +361,61 @@ func (n *Node) takePack(b []byte) error {
 				records = append(records, r)
 			}
 		}
-		n.mu.Lock()
-		now := n.clock.Now()
-		if n.cfg.Real && n.foreignWouldExceedLocked(records, now) {
-			n.mu.Unlock()
+		var now time.Time
+		var exceed bool
+		if foreign(n, "pack/limit", "pack", nil, true, func() {
+			now = n.clock.Now()
+			exceed = n.cfg.Real && n.foreignWouldExceedLocked(records, now)
+		}) {
+			return wwap.Refuse(wwap.Malformed, "the record limit panicked its reader")
+		}
+		if exceed {
 			return wwap.Refuse(wwap.Busy, "the node already schedules the limit of %d records of others; wait until some expire", maxForeign)
 		}
 		kept += n.offerLocked(records, p.Evidence, "pack", []string{source}, now)
-		if n.cfg.Real {
-			for _, r := range records {
-				if n.isForeignScheduled(r) {
-					if err := n.keepForeignLocked(r, now); err != nil {
-						n.mu.Unlock()
-						return err
+		note := func() error {
+			if n.cfg.Real {
+				for _, r := range records {
+					if n.isForeignScheduled(r) {
+						if err := n.keepForeignLocked(r, now); err != nil {
+							return err
+						}
+						scheduled = true
 					}
-					scheduled = true
 				}
 			}
+			for _, c := range cards {
+				if c["mesh"] != n.cfg.Mesh {
+					continue
+				}
+				for _, peer := range peersOf(c["peers"].([]any)) {
+					if n.table.Introduce(peer, source, now) {
+						introduced++
+						fresh = append(fresh, peer)
+					}
+				}
+			}
+			for _, r := range records {
+				if r.Type == "wwap.node" && r.Str("mesh") == n.cfg.Mesh && r.Obj["withdrawn"] != true && r.Str("issuer") != n.self.ID {
+					at, _ := locators(r)
+					p := mesh.Peer{ID: r.Str("issuer"), At: at}
+					if reg, err := mesh.ParseRegion(r.Str("region")); err == nil {
+						p.Region = &reg
+					}
+					if len(at) > 0 && n.table.Introduce(p, source, now) {
+						introduced++
+						fresh = append(fresh, p)
+					}
+				}
+			}
+			return nil
 		}
-		for _, c := range cards {
-			if c["mesh"] != n.cfg.Mesh {
-				continue
-			}
-			for _, peer := range peersOf(c["peers"].([]any)) {
-				if n.table.Introduce(peer, source, now) {
-					introduced++
-					fresh = append(fresh, peer)
-				}
-			}
+		if foreign(n, "pack/note", "pack", nil, true, func() { err = note() }) {
+			return wwap.Refuse(wwap.Malformed, "the pack panicked its reader")
 		}
-		for _, r := range records {
-			if r.Type == "wwap.node" && r.Str("mesh") == n.cfg.Mesh && r.Obj["withdrawn"] != true && r.Str("issuer") != n.self.ID {
-				at, _ := locators(r)
-				p := mesh.Peer{ID: r.Str("issuer"), At: at}
-				if reg, err := mesh.ParseRegion(r.Str("region")); err == nil {
-					p.Region = &reg
-				}
-				if len(at) > 0 && n.table.Introduce(p, source, now) {
-					introduced++
-					fresh = append(fresh, p)
-				}
-			}
+		if err != nil {
+			return err
 		}
-		n.mu.Unlock()
 	}
 	if n.rules.long && introduced > 0 { // a card from a person begins the count of MSH-036 again
 		n.mu.Lock()

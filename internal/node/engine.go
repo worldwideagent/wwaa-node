@@ -765,8 +765,8 @@ func (n *Node) actCopy(ctx context.Context, from string) {
 			silent = true
 			break
 		}
-		n.mu.Lock()
 		kept += n.offerLocked(a.Records, a.Evidence, group, sources, n.clock.Now())
+		n.mu.Lock()
 		if n.fullLocked(n.clock.Now()) {
 			n.mu.Unlock()
 			break
@@ -818,13 +818,14 @@ func (n *Node) fetch(ctx context.Context, p mesh.Peer, name string) (kept int) {
 	if err != nil {
 		return 0
 	}
-	r, err := wwap.ParseRecord(b, "")
+	r, err := foreignRecord(n, "fetch/parse", "fetched", b, "")
 	if err != nil {
 		return 0
 	}
 	n.mu.Lock()
-	defer n.mu.Unlock()
-	return n.offerLocked([]*wwap.Record{r}, emptyEvidence(), "fetched", n.table.Sources(p.ID), n.clock.Now())
+	sources, now := n.table.Sources(p.ID), n.clock.Now()
+	n.mu.Unlock()
+	return n.offerLocked([]*wwap.Record{r}, emptyEvidence(), "fetched", sources, now)
 }
 
 // checking is the check of one N(i), which can take more than one action (MSH-036).
@@ -953,6 +954,7 @@ func (n *Node) narrow() {
 func (n *Node) takeRegion(r mesh.Region, why string) {
 	n.mu.Lock()
 	n.places("region", "", n.clock.Now(), func() { n.table.SetRegion(&r) })
+	n.changed.Store(true) // a node that is killed now keeps its region
 	n.covers.SetRegion(&r, n.clock.Now())
 	n.hold.SetRegion(&r)
 	if why == "widened" && !n.rules.long { // with -waits long, grows finds those that have more for it
