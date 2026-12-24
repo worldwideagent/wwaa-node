@@ -46,3 +46,49 @@ func TestOwnNetworkReturns(t *testing.T) {
 		t.Fatal("the waits ended although a contact is live")
 	}
 }
+
+// A computer that slept for more than 60 seconds has the same address when it wakes, and its contacts are asked again
+// at once. A shorter sleep and a clock that is set back change nothing, nor does a sleep while a contact is live.
+func TestOwnNetworkReturnsAfterSleep(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		jump     time.Duration
+		answered time.Duration
+		address  string
+		ends     bool
+	}{
+		{"59 seconds", 59 * time.Second, time.Hour, "192.0.2.7", false},
+		{"62 seconds", 62 * time.Second, time.Hour, "192.0.2.7", true},
+		{"8 hours", 8 * time.Hour, time.Hour, "192.0.2.7", true},
+		{"clock set back", -8 * time.Hour, time.Hour, "192.0.2.7", false},
+		{"no network after waking", 8 * time.Hour, time.Hour, "", false},
+		{"clock set forward, contact live", 2 * time.Minute, 0, "192.0.2.7", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			n, _ := opened(t, config(t, 1))
+			n.table.Now = true
+			syntheticLiveContact(n, "one")
+			n.mu.Lock()
+			now := n.clock.Now()
+			one := n.table.Get("one")
+			one.Answered, one.Fails, one.Retry = now.Add(-c.answered), []time.Time{now}, now.Add(24*time.Hour)
+			n.mu.Unlock()
+			var looks atomic.Int32
+			if !n.startTask(func() {
+				n.watchNetwork(func() string { looks.Add(1); return c.address }, 5*time.Millisecond)
+			}) {
+				t.Fatal("the node is closed")
+			}
+			eventually(t, "the first looks", 5*time.Second, func() bool { return looks.Load() > 2 })
+			n.clock.offset.Add(c.jump.Milliseconds()) // the wall clock moves and the forward clock does not, as in sleep
+			seen := looks.Load()
+			eventually(t, "looks after the sleep", 5*time.Second, func() bool { return looks.Load() > seen+3 })
+			n.mu.Lock()
+			ended := n.table.Get("one").Retry.IsZero()
+			n.mu.Unlock()
+			if ended != c.ends {
+				t.Fatalf("the waits ended: %v, want %v", ended, c.ends)
+			}
+		})
+	}
+}
