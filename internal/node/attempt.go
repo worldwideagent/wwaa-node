@@ -148,6 +148,7 @@ func (n *Node) nodeAt(host, addr, id string, now time.Time) {
 // nothing that others ask at the same time (MSH-036).
 type load struct {
 	limit          int64 // what the action may move, 0 without a limit
+	meet           bool  // this is the first publish after the first contact: it offers the record before its lookup
 	bytes, largest atomic.Int64
 	region         atomic.Int64 // the i of the N(i) that was checked, or -1
 }

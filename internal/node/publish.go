@@ -345,6 +345,10 @@ func (n *Node) publishKey(ctx context.Context, o *own, k *ownKey, fresh bool) (o
 	}
 	r.begun = now
 	n.mu.Unlock()
+	if load != nil && load.meet && !hidden {
+		load.meet = false
+		n.offerToMet(ctx, o, k, r)
+	}
 	if !n.look(ctx, r.look, func(p mesh.Peer, a *answer) (best uint64, found int, enough bool) {
 		n.mu.Lock()
 		defer n.mu.Unlock()
@@ -443,7 +447,7 @@ func (n *Node) choose(l *mesh.Lookup) bool {
 }
 
 // nowSays gives the new revision of the own node record and its id key, when o is that record. The lookup goes on for it,
-// and nobody holds it yet.
+// and nobody holds it yet: who took the first revision before the lookup gets the new one too.
 func (n *Node) nowSays(o *own, k *ownKey, r *round) (*own, *ownKey) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -460,6 +464,40 @@ func (n *Node) nowSays(o *own, k *ownKey, r *round) (*own, *ownKey) {
 		}
 	}
 	return nil, nil
+}
+
+// offerToMet offers a record to the live contacts that cover its key, or whose region is not known, before the lookup of
+// the first publish after a start (MSH-036). The others would only fill their stores with it. That lookup can
+// use up what the action may move, because each node without a known pin signs its answer, and the offers would wait for
+// the next turn. The nodes that ask such a contact now find the newcomer at once. Who takes the record here gets no
+// second offer after the lookup.
+func (n *Node) offerToMet(ctx context.Context, o *own, k *ownKey, r *round) {
+	n.mu.Lock()
+	met := n.metLocked(k)
+	n.mu.Unlock()
+	for _, p := range met {
+		load := purposeOf(ctx).load
+		offer := n.offerFor(o, p, load)
+		if offer.key = k; !load.whole(offer.size) {
+			return
+		}
+		r.offers++
+		if g, ok := n.put(ctx, p, offer); ok {
+			n.mu.Lock()
+			r.holders[p.ID], k.known[p.ID] = g, true
+			n.mu.Unlock()
+		}
+	}
+}
+
+// metLocked gives the live contacts that get the first offer for a key. The caller holds mu.
+func (n *Node) metLocked(k *ownKey) (met []mesh.Peer) {
+	for _, c := range n.table.Live(n.clock.Now()) {
+		if p := c.Peer(); p.Region == nil || p.Region.Contains(k.at) {
+			met = append(met, p)
+		}
+	}
+	return met
 }
 
 // enough looks at the end of the lookup how many copies there are, and tells whether that is all. With -offer few it
