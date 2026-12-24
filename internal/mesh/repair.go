@@ -117,26 +117,36 @@ func firstRegion(known, ref int, drawn Key) Region {
 }
 
 // ChooseRegion is the choice of a new node after the first lookup of its own id key that brought an answer (MSH-038). It
-// counts the contacts, the candidates and all nodes that this lookup asked or heard of. The reference bits are those of a
-// node without a region: the lower median of its contacts. ok is false while nobody has answered.
+// counts the contacts, the candidates and all nodes that this lookup asked or heard of. ok is false while nobody has answered.
 func (t *Table) ChooseRegion(l *Lookup) (r Region, ok bool) {
 	if len(l.Answerers()) == 0 {
 		return r, false
 	}
-	known, regions := map[string]bool{}, []*Region{}
-	for _, c := range t.contacts {
-		known[c.ID], regions = true, append(regions, c.Region)
+	known, bits := t.Known(l)
+	return FirstRegion(known, bits, t.rnd), true
+}
+
+// Known gives the number of nodes that a new node knows after this lookup, and its reference bits:
+// the lower median over all of them that state a region. After one lookup a node has 1 to 4 contacts, which say little.
+func (t *Table) Known(l *Lookup) (nodes, bits int) {
+	known := map[string]*Region{}
+	l.anyNamed(func(n namedNode) bool { known[n.ID] = n.Region; return false })
+	for id := range l.asked {
+		if _, ok := known[id]; !ok {
+			known[id] = nil
+		}
 	}
 	for _, c := range t.candidates {
-		known[c.ID] = true
+		if known[c.ID] == nil {
+			known[c.ID] = c.Region
+		}
 	}
-	for id := range l.asked {
-		known[id] = true
+	for _, c := range t.contacts { // what a node says of itself counts more than what others say of it
+		known[c.ID] = c.Region
 	}
-	l.anyNamed(func(n namedNode) bool { known[n.ID] = true; return false })
 	delete(known, "") // an address alone is not a known node
 	delete(known, l.self)
-	return FirstRegion(len(known), ReferenceBits(nil, regions), t.rnd), true
+	return len(known), ReferenceBits(nil, slices.Collect(maps.Values(known)))
 }
 
 // Checks gives the neighbour regions their turns: the nearer ones first, but all

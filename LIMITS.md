@@ -8,7 +8,7 @@ This page states plainly what this program cannot do, what it does not include y
 - **Own code for one signature method.** Making and checking SLH-DSA signatures is our own code, written based on the FIPS 205 standard. ML-DSA and TLS come from the Go standard library.
 - **Laboratory runs only.** The largest test had 310 running nodes on one test network. The node has never run on the open internet. Results for larger numbers come from simulations.
 - **Passing tests are no proof.** The program passes all 1,035 mesh cases and all 597 core cases that come with this draft of the standard. They check single rules. They do not cover every order of events in a running network, and the authors of the draft wrote them.
-- **The first region rests on few nodes.** A new node chooses the size of its region from the few nodes it has connected to by then. If many nodes join at the same moment through other new ones, most of them can take the whole key space, and so store more records than they need to.
+- **A new node may take too large a region.** It chooses the size of its region once, after its first successful lookup, from all nodes that it knows by then. If many nodes join at the same moment through other new ones, most of them know fewer than 32 nodes. They take the whole key space and store more records than they need to.
 - **Draft protocol only.** Version 0.1.1 follows a draft of WWAP Mesh and refuses the `public` mesh.
 
 ## What this version does not implement

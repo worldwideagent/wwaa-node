@@ -231,3 +231,39 @@ func TestAnUnlistedNodeChoosesItsRegion(t *testing.T) {
 		t.Fatalf("%d lookups of its own key", k)
 	}
 }
+
+// One contact, itself new, stands for a network of nodes with 2 bits, of which an answer names 16. The nodes that it names say more than it does.
+func TestReferenceBitsOfAllKnownNodes(t *testing.T) {
+	for _, c := range []struct {
+		contact      string // the region of the only contact, or "" for none
+		newer, wants int    // so many of the 16 named nodes are new and state none
+	}{{"", 0, 2}, {"/0", 0, 2}, {"/0", 12, 2}, {"/0", 16, 0}} {
+		cfg := config(t, 1)
+		cfg.Final = true
+		n, _ := opened(t, cfg)
+		farContacts(n, 0, 1, "/0")
+		n.mu.Lock()
+		if c.contact == "" {
+			n.table.Get(n.table.Contacts()[0].ID).Region = nil
+		}
+		l := n.lookingFor(mesh.KeyOf("id", n.self.ID), []string{"wwap.node"}, mesh.Goal{}, 0).l
+		p, ok := l.Next()
+		var near []mesh.Peer
+		for i := range 16 {
+			ip := fmt.Sprintf("198.%d.3.1", 20+i)
+			id := mesh.KeyOf("id", ip)
+			r := mesh.OfKey(id).First(2)
+			q := mesh.Peer{ID: fmt.Sprintf("shake256-512:%x", id[:]), At: []mesh.Address{{Binding: "https", Address: "https://" + ip + ":7000"}}, Region: &r}
+			if i < c.newer {
+				q.Region = nil
+			}
+			near = append(near, q)
+		}
+		l.Take(p.ID, true, p.Region, near, 0, 0)
+		known, bits := n.table.Known(l)
+		n.mu.Unlock()
+		if !ok || known != 17 || bits != c.wants {
+			t.Errorf("%+v: %d known nodes and %d reference bits", c, known, bits)
+		}
+	}
+}
