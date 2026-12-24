@@ -19,6 +19,8 @@ wwaa-node init -data DIR -listen IP:PORT [-address https://HOST:PORT]... [-mesh 
 
 `init` prints what the node will do, use, and reveal. It stops unless you type `yes` or pass `-yes`. It refuses a folder that already has `self.json` or any key file. It prepares all files in a temporary folder, syncs them, and moves them into place together. If `init` fails, it leaves nothing behind, so you can run `init` again. The same holds after a power cut during `init`: the next `init` removes the unfinished parts.
 
+The path of the data folder must be short, because the system limits the path of the control socket in it. `DIR/control.sock` can have 107 bytes on Linux and 103 on macOS. `init` refuses a longer one.
+
 Without `-mesh` or `-join`, `init` starts a new private mesh with a random 32-character hexadecimal name. You cannot pass both `-mesh` and `-join`. With `-join FILE`, it reads the mesh name and first peers from a card or a pack that contains a card. Version 0.1.1 refuses the mesh name `public` because it follows a draft.
 
 ## Move the two identity keys away

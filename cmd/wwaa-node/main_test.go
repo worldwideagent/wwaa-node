@@ -98,6 +98,17 @@ func mustCommand(t *testing.T, args ...string) string {
 	return out
 }
 
+// folder makes a folder with a short path. t.TempDir has the name of the test in it, which can be too long for macOS.
+func folder(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "wn")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
+}
+
 func makeNode(t *testing.T, root, name, meshName, join string) *realProcess {
 	t.Helper()
 	dir := filepath.Join(root, name)
@@ -187,7 +198,7 @@ func contacts(s map[string]any) int { return len(s["peers"].([]any)) }
 
 func TestRealProcesses(t *testing.T) {
 	t.Parallel()
-	root := t.TempDir()
+	root := folder(t)
 	meshName := strings.Repeat("a", 32)
 	a := makeNode(t, root, "a", meshName, "")
 	a.start(t)
@@ -300,7 +311,7 @@ func TestRealProcesses(t *testing.T) {
 }
 
 func TestInitRefusals(t *testing.T) {
-	root := t.TempDir()
+	root := folder(t)
 	dir := filepath.Join(root, "node")
 	out, err := command(t, "", "init", "-data", dir, "-listen", "127.0.0.1:0", "-mesh", "public", "-yes")
 	if err == nil || !strings.Contains(out, "public mesh does not exist") || pathExists(dir) {
@@ -309,6 +320,11 @@ func TestInitRefusals(t *testing.T) {
 	out, err = command(t, "", "init", "-data", dir, "-listen", "127.0.0.1:0")
 	if err == nil || pathExists(dir) {
 		t.Fatalf("missing yes: %v %s", err, out)
+	}
+	long := filepath.Join(root, strings.Repeat("x", 100))
+	out, err = command(t, "", "init", "-data", long, "-listen", "127.0.0.1:0", "-yes")
+	if err == nil || !strings.Contains(out, "choose a folder with a shorter path") || pathExists(long) {
+		t.Fatalf("init with a long path: %v %s", err, out)
 	}
 	mustCommand(t, "init", "-data", dir, "-listen", "127.0.0.1:0", "-yes")
 	first, err := os.ReadFile(filepath.Join(dir, "self.json"))
@@ -324,7 +340,7 @@ func TestInitRefusals(t *testing.T) {
 
 // Two processes on one data folder once destroyed the store of a node that was just starting.
 func TestOneProcessForEachFolder(t *testing.T) {
-	a := makeNode(t, t.TempDir(), "a", strings.Repeat("b", 32), "")
+	a := makeNode(t, folder(t), "a", strings.Repeat("b", 32), "")
 	for range 3 {
 		var wait sync.WaitGroup
 		for range 4 {
@@ -341,7 +357,7 @@ func TestOneProcessForEachFolder(t *testing.T) {
 		if out, err := command(t, "", "run", "-data", a.dir); err == nil || !strings.Contains(out, "already running") {
 			t.Fatalf("second run: %v %s", err, out)
 		}
-		card := filepath.Join(t.TempDir(), "card")
+		card := filepath.Join(folder(t), "card")
 		mustCommand(t, "card", "-data", a.dir, "-out", card)
 		id := mustStatus(t, a.dir)["id"].(string)
 		if !packHasRecord(t, a.dir, func(r *wwap.Record) bool { return r.Type == "wwap.node" && r.Str("issuer") == id }) {
@@ -353,7 +369,7 @@ func TestOneProcessForEachFolder(t *testing.T) {
 
 // A computer can stop at any moment while renew changes the key and the delegation.
 func TestRenewInterrupted(t *testing.T) {
-	a := makeNode(t, t.TempDir(), "a", strings.Repeat("c", 32), "")
+	a := makeNode(t, folder(t), "a", strings.Repeat("c", 32), "")
 	id := mustStatus(t, a.dir)["id"]
 	work, next := filepath.Join(a.dir, "working.key"), filepath.Join(a.dir, "working-next.key")
 	read := func(name string) []byte {
@@ -391,7 +407,7 @@ func TestRenewInterrupted(t *testing.T) {
 
 // Without -out a card is alone on the standard output, so that it can go into a file.
 func TestCardOnStandardOutput(t *testing.T) {
-	a := makeNode(t, t.TempDir(), "a", strings.Repeat("d", 32), "")
+	a := makeNode(t, folder(t), "a", strings.Repeat("d", 32), "")
 	cmd := exec.Command(testBinary, "card", "-data", a.dir)
 	var out, note bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &note
@@ -408,7 +424,7 @@ func TestCardOnStandardOutput(t *testing.T) {
 
 // A node outlives the card that it joined with. A damaged or old card must not stop it either.
 func TestStartWithAnOldCard(t *testing.T) {
-	root := t.TempDir()
+	root := folder(t)
 	a := makeNode(t, root, "a", strings.Repeat("e", 32), "")
 	a.start(t)
 	defer a.stop(t)
@@ -569,7 +585,7 @@ func delegationDigest(t *testing.T, dir string) string {
 
 func packHasDelegation(t *testing.T, dir, digest string) bool {
 	t.Helper()
-	pack := filepath.Join(t.TempDir(), "current.wwap")
+	pack := filepath.Join(folder(t), "current.wwap")
 	if _, err := command(t, "", "pack", "-data", dir, "-out", pack); err != nil {
 		return false
 	}
@@ -602,7 +618,7 @@ func packHasWithdrawal(t *testing.T, dir, issuer string) bool {
 
 func packHasRecord(t *testing.T, dir string, wanted func(*wwap.Record) bool) bool {
 	t.Helper()
-	pack := filepath.Join(t.TempDir(), "current.wwap")
+	pack := filepath.Join(folder(t), "current.wwap")
 	if _, err := command(t, "", "pack", "-data", dir, "-out", pack); err != nil {
 		return false
 	}
@@ -626,7 +642,7 @@ func packHasRecord(t *testing.T, dir string, wanted func(*wwap.Record) bool) boo
 
 // Only run joins the mesh again. Another command on a folder that has left must not sign a new node record.
 func TestCommandsAfterLeaving(t *testing.T) {
-	a := makeNode(t, t.TempDir(), "a", strings.Repeat("f", 32), "")
+	a := makeNode(t, folder(t), "a", strings.Repeat("f", 32), "")
 	a.start(t)
 	if own, _ := mustStatus(t, a.dir)["own"].([]any); len(own) != 1 {
 		t.Fatalf("own records %v", own)
@@ -658,7 +674,7 @@ func TestCommandsAfterLeaving(t *testing.T) {
 // A node without an address asks nobody to find it: its node record has listed false (MSH-008), and status names no
 // failed check for it.
 func TestWithoutAnAddress(t *testing.T) {
-	root := t.TempDir()
+	root := folder(t)
 	a := makeNode(t, root, "a", strings.Repeat("9", 32), "")
 	a.start(t)
 	defer a.stop(t)
@@ -687,7 +703,7 @@ func TestWithoutAnAddress(t *testing.T) {
 }
 
 func TestPutTellsWhatWasRefused(t *testing.T) {
-	a := makeNode(t, t.TempDir(), "a", strings.Repeat("8", 32), "")
+	a := makeNode(t, folder(t), "a", strings.Repeat("8", 32), "")
 	r, _ := signedListing(t, mustStatus(t, a.dir)["id"].(string))
 	r.Obj["title"] = "changed after signing"
 	b, err := json.Marshal(r.Obj)

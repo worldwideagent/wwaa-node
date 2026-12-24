@@ -94,6 +94,9 @@ func initCommand(args []string, in io.Reader, out, errOut io.Writer) error {
 	if f.NArg() != 0 || dir == "" || listen == "" {
 		return errors.New("init needs -data DIR and -listen IP:PORT; no identity was made")
 	}
+	if err := node.CheckFolder(dir); err != nil {
+		return fmt.Errorf("%w; no identity was made", err)
+	}
 	if err := node.CheckListen(listen); err != nil {
 		return err
 	}

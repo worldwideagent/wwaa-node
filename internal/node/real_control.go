@@ -18,6 +18,9 @@ func (n *Node) ControlSocket() error {
 	if !n.cfg.Real {
 		return fmt.Errorf("the Unix control socket is only for a real node")
 	}
+	if err := CheckFolder(n.cfg.Dir); err != nil {
+		return err
+	}
 	name := filepath.Join(n.cfg.Dir, "control.sock")
 	if conn, err := net.DialTimeout("unix", name, 100*time.Millisecond); err == nil {
 		_ = conn.Close()
