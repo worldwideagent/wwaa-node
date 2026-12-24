@@ -258,6 +258,9 @@ func (n *Node) watch() {
 		}
 		if i%10 == 0 {
 			n.pruneForeignLocked(now)
+			if n.dir != nil {
+				n.dirTickLocked(now)
+			}
 		}
 		full := n.fullLocked(now)
 		state, reasons := n.state(now)
@@ -475,19 +478,27 @@ func (n *Node) work(now time.Time) map[int]bool {
 			_, check = n.regions.Next(*own, now)
 		}
 		_, _, asks := n.table.AskOne(now)
-		return map[int]bool{
+		w := map[int]bool{
 			mesh.TaskPublish: n.keysDue(now),
 			mesh.TaskCopy:    !n.covers.Full && n.nextCopy(now) != nil,
 			mesh.TaskCheck:   check,
 			mesh.TaskNear:    asks || n.table.Candidates() > 0 || mesh.TriesFormer(len(n.table.Former()), n.formerAt, now),
 		}
+		if n.cfg.Directory {
+			w[mesh.TaskDirectory] = n.dirWorkDueLocked(now)
+		}
+		return w
 	}
-	return map[int]bool{
+	w := map[int]bool{
 		mesh.TaskPublish: len(n.records) > 0 && len(n.table.Contacts()) > 0,
 		mesh.TaskCopy:    n.nextCopy(now) != nil,
 		mesh.TaskCheck:   n.table.Own() != nil && n.table.Own().Bits > 0,
 		mesh.TaskNear:    len(n.table.Contacts())+n.table.Candidates()+len(n.table.Former()) > 0,
 	}
+	if n.cfg.Directory {
+		w[mesh.TaskDirectory] = n.dirWorkDueLocked(now)
+	}
+	return w
 }
 
 func (n *Node) act(ctx context.Context, task int, former, fresh bool) {
@@ -512,6 +523,10 @@ func (n *Node) act(ctx context.Context, task int, former, fresh bool) {
 			n.tryFormer(ctx)
 		} else {
 			n.tryCandidate(ctx)
+		}
+	case mesh.TaskDirectory:
+		if n.cfg.Directory {
+			n.actDirectory(ctx)
 		}
 	}
 }

@@ -50,6 +50,7 @@ var reg = sync.OnceValue(func() *registries {
 		p, _ := e["purpose"].(string)
 		r.records[e["name"].(string)] = recordType{e["version"].(int64), p}
 	}
+	r.records["wwap.directory-head"] = recordType{1, "mesh"}
 	for _, e := range regEntries("assets") {
 		r.assets[e["asset_id"].(string)] = e["exponent"].(int64)
 	}
