@@ -65,6 +65,9 @@ func (n *Node) signRecords() (err error) {
 	}
 	list := []obj{{"type": "wwap.node", "mesh": n.cfg.Mesh, "at": at, "region": region, "listed": !n.cfg.Unlisted, "roles": []any{}, "profiles": []any{},
 		"log_days": int64(0), "place": nil, "withdrawn": false}}
+	if n.carrier != nil {
+		list[0]["extensions"] = obj{wwap.ExtOutsideCarriers: []any{obj{"carrier": "bep44", "key": n.carrier.publicKey}}}
+	}
 	if !n.cfg.Real && !n.gone[labListing] {
 		list = append(list, n.listing(labListing, labTopic+n.cfg.Name, n.cfg.Name))
 	}
@@ -253,6 +256,11 @@ func (n *Node) current(o obj, now time.Time) (best *wwap.Record) {
 
 // says tells whether a record has the same members as o.
 func says(r *wwap.Record, o obj) bool {
+	if _, old := r.Map("extensions")[wwap.ExtOutsideCarriers]; old {
+		if ext, _ := o["extensions"].(obj); ext[wwap.ExtOutsideCarriers] == nil {
+			return false
+		}
+	}
 	for k, v := range o {
 		if !wwap.Equal(r.Obj[k], v) {
 			return false

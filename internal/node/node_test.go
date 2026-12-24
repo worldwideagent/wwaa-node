@@ -66,9 +66,19 @@ func (r *running) kill() {
 	<-r.end
 }
 
+func folder(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "wn")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
+}
+
 func config(t *testing.T, i int, peers ...string) Config {
 	seed := sha3.SumSHAKE256(fmt.Appendf(nil, "%s %d", t.Name(), i), 32)
-	return Config{Name: fmt.Sprintf("n%03d", i), Mesh: "wwapmesh-test", Dir: t.TempDir(), Listen: freePort(t), Suite: "ml-dsa-65", Seed: seed,
+	return Config{Name: fmt.Sprintf("n%03d", i), Mesh: "wwapmesh-test", Dir: folder(t), Listen: freePort(t), Suite: "ml-dsa-65", Seed: seed,
 		Peers: peers, Speed: 20, Rate: 1000, Hedge: 200, Intake: "near"}
 }
 

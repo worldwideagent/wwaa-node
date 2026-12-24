@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"time"
@@ -28,6 +29,8 @@ type FileConfig struct {
 	MaxRecords         int      `json:"max_records"`
 	MaxBytes           int64    `json:"max_bytes"`
 	QuestionsPerSecond float64  `json:"questions_per_second"`
+	Carrier            bool     `json:"carrier,omitempty"`
+	CarrierRelay       string   `json:"carrier_relay,omitempty"`
 }
 
 func SaveConfig(dir string, c FileConfig) error {
@@ -59,6 +62,12 @@ func LoadConfig(dir string) (FileConfig, error) {
 	if err := CheckAddresses(c.Addresses); err != nil {
 		return FileConfig{}, err
 	}
+	if c.CarrierRelay != "" {
+		u, err := url.Parse(c.CarrierRelay)
+		if len(c.CarrierRelay) > 512 || err != nil || u.Scheme != "https" || u.Host == "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
+			return FileConfig{}, fmt.Errorf("carrier_relay must be an HTTPS origin or path without credentials, query, or fragment")
+		}
+	}
 	return c, nil
 }
 
@@ -66,7 +75,7 @@ func (c FileConfig) NodeConfig(dir string, events bool, out io.Writer) Config {
 	return Config{Name: c.Name, Mesh: c.Mesh, Dir: dir, Listen: c.Listen, Addresses: c.Addresses, Suite: "slh-dsa-shake-128s",
 		Final: true, Real: true, BootWait: true, Speed: 1, Unlisted: len(c.Addresses) == 0, // nobody can reach it, so nobody has to find it (MSH-008)
 		Rate: c.QuestionsPerSecond, MaxRecords: c.MaxRecords, MaxBytes: c.MaxBytes,
-		Hedge: 300, Events: events, Out: out}
+		Carrier: c.Carrier, CarrierRelay: c.CarrierRelay, Hedge: 300, Events: events, Out: out}
 }
 
 // JoinName reads only the mesh name. Init stores the original file for the first run.

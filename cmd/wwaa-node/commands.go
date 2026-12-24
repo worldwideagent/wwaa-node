@@ -116,7 +116,7 @@ func printStatus(out io.Writer, s map[string]any) {
 			fmt.Fprintf(out, "  (%v) at %v, since %v, identity %v\n", x["state"], x["addr"], x["since"], x["id"])
 		}
 	})
-	fmt.Fprintln(out, "Unavailable roles: directory, mailbox, keeper, witness. Local discovery, outside carriers, and the ledger are unavailable.")
+	fmt.Fprintln(out, "Unavailable roles: directory, mailbox, keeper, witness. Local discovery and the ledger are unavailable; outside carrier is optional (off by default).")
 	if warnings, ok := s["warnings"].([]any); ok {
 		for _, warning := range warnings {
 			fmt.Fprintf(out, "Warning: %v\n", warning)

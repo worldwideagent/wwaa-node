@@ -22,6 +22,15 @@ func withdrawNode(o obj) {
 	o["at"] = []any{}
 	o["region"] = nil
 	o["listed"] = true
+	if ext, ok := o["extensions"].(obj); ok {
+		ext = maps.Clone(ext)
+		delete(ext, wwap.ExtOutsideCarriers)
+		if len(ext) == 0 {
+			delete(o, "extensions")
+		} else {
+			o["extensions"] = ext
+		}
+	}
 }
 
 // unfinished is a withdrawal that fewer nodes keep than MSH-035 wants, or a record that could not be withdrawn.

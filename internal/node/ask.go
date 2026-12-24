@@ -707,11 +707,17 @@ func (n *Node) proven(rec *wwap.Record, at []mesh.Address, pins map[string][]str
 		i.Name = name
 	}
 	c := mesh.Contact{ID: id, At: at, Region: region, Used: used, IP: got.ip, PinMatched: matched, Unlisted: rec.Obj["listed"] == false}
+	if n.carrier != nil {
+		c.Carrier = carrierKeyOf(rec)
+	}
 	if source != "" {
 		c.Sources = []string{source}
 	}
 	var placed bool
 	n.places("proven", id, now, func() { placed = n.table.Proven(c, now) })
+	if n.carrier != nil {
+		n.carrier.proved(id)
+	}
 	n.outside.answered(id, now)
 	sources, name := n.table.Sources(id), i.Name
 	n.mu.Unlock()
@@ -761,6 +767,9 @@ func (n *Node) arrivedLocked(r *wwap.Record, from string, now time.Time) {
 // returned or offered the record, and none when somebody else did.
 func (n *Node) nameIssuer(r *wwap.Record, sources []string, fromGroup string, now time.Time) {
 	if r.Type == "wwap.node" && r.Obj["withdrawn"] != true && r.Str("issuer") != n.self.ID {
+		if n.carrier != nil {
+			n.carrier.remember(r, sources, now)
+		}
 		at, _ := locators(r)
 		if n.table.Now && len(at) == 0 {
 			return // MSH-028: a verified node record with an address
