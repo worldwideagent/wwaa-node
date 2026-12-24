@@ -36,6 +36,7 @@ type Config struct {
 	MaxRecords, Hedge, Keys                             int
 	BootWait, OwnName, Unlisted, Real, Events           bool
 	NoPins                                              bool // test only: the own node record names no pin (MSH-026, point 3)
+	Relay, UseRelay                                     bool // others are reached through this node, and this node and others through relays
 	Out                                                 io.Writer
 }
 
@@ -48,6 +49,7 @@ type Node struct {
 	self          *Self
 	client        *Client
 	server        *server
+	relay         relayNode
 	count         Counters
 	began         time.Time
 	outMu         sync.Mutex
@@ -93,6 +95,7 @@ type Node struct {
 	second       mesh.OwnGuard // a newer record of this node was seen (MSH-064)
 	hosts        map[string]*hostLog
 	info         map[string]*info
+	ways         map[string]ways      // the relays of others, from their node records
 	hands        map[string]*hand     // entries by hand, by address
 	readBack     map[string]time.Time // covering node: when it last returned our record
 	copies       map[string]*copyFrom
@@ -176,6 +179,8 @@ type stateFile struct {
 	Regions  mesh.Neighbours      `json:"regions,omitzero"`
 	FormerAt time.Time            `json:"former_at,omitzero"`
 
+	Ways map[string]ways `json:"ways,omitempty"`
+
 	// Digests of accepted records of others kept in the publication schedule (MSH-035).
 	Foreign []string `json:"foreign,omitempty"`
 }
@@ -190,7 +195,7 @@ func Open(cfg Config) (*Node, error) {
 		return nil, err
 	}
 	n := &Node{cfg: cfg, rules: rules, mine: map[string]bool{}, panicAt: map[string]time.Time{}, began: time.Now(), uptime: machineUptime, ready: make(chan struct{}), begun: make(chan struct{}),
-		info: map[string]*info{}, hands: map[string]*hand{}, trying: map[string]chan struct{}{}, asked: map[string]pause{}, silent: map[string]*quiet{}, readBack: map[string]time.Time{}, copies: map[string]*copyFrom{}, slotAt: map[string]time.Time{},
+		info: map[string]*info{}, ways: map[string]ways{}, relay: relayNode{circuits: make(chan net.Conn)}, hands: map[string]*hand{}, trying: map[string]chan struct{}{}, asked: map[string]pause{}, silent: map[string]*quiet{}, readBack: map[string]time.Time{}, copies: map[string]*copyFrom{}, slotAt: map[string]time.Time{},
 		hosts: map[string]*hostLog{}, gone: map[string]bool{}, outside: newOutside(), arrived: make(chan struct{}), listen: cfg.Listen}
 	n.ctx, n.stop = context.WithCancel(context.Background())
 	n.working, n.rest = context.WithCancel(n.ctx)
@@ -263,7 +268,7 @@ func Open(cfg Config) (*Node, error) {
 	}
 	n.goOn(stored.Young, last, now)
 	n.loadForeign(stored.Foreign, now)
-	n.table.IntakeRecords, n.table.EveryPath, n.table.Usable = rules.record, rules.every, n.usable
+	n.table.IntakeRecords, n.table.EveryPath, n.table.Usable, n.table.NoWay = rules.record, rules.every, n.usable, n.noWay
 	n.hold.Now, n.covers.Now, n.client.now = cfg.Final, cfg.Final, cfg.Final
 	if cfg.Final {
 		n.table.UseNow()
@@ -351,6 +356,9 @@ func (n *Node) load(f stateFile, hasState bool, now time.Time) error {
 			}
 			n.hands[a] = h
 		}
+		if n.cfg.UseRelay {
+			maps.Copy(n.ways, f.Ways)
+		}
 		for id, at := range f.ReadBack {
 			n.readBack[id] = at
 		}
@@ -388,7 +396,7 @@ func (n *Node) save() error {
 		}
 		f := stateFile{Table: t, Covers: n.covers, Timer: n.timer, Checks: n.checks, Guard: n.guard, Info: n.info, Hands: n.hands, ReadBack: n.readBack,
 			Moved: n.moved, Reached: n.reached, Stated: n.stated, Second: n.second, Hosts: n.hosts, Gone: n.gone, Heard: n.outside.heardUntil(now), Young: n.young, Choosing: n.choosing,
-			Foreign: n.foreignNamesLocked()}
+			Foreign: n.foreignNamesLocked(), Ways: n.ways}
 		if n.rules.long {
 			f.Findable, f.Copies, f.Regions, f.FormerAt = n.findableNow(), n.copies, n.regions, n.formerAt
 		}
@@ -422,6 +430,7 @@ func (n *Node) prune() {
 			delete(n.copies, id)
 		}
 	}
+	n.pruneWays()
 	now := n.clock.Now()
 	n.pruneHosts(now, false)
 	for id, at := range n.readBack {
@@ -485,6 +494,17 @@ func (n *Node) logReadable(ev string, more obj) {
 		} else {
 			text = "Node stopped. State was stored."
 		}
+	case "relay":
+		switch more["action"] {
+		case "reserved":
+			text = fmt.Sprintf("Others can reach this node through the relay %v.", more["relay"])
+		case "ended":
+			text = fmt.Sprintf("The relay %v keeps no place for this node any more.", more["relay"])
+		case "refused":
+			text = fmt.Sprintf("The relay %v gave this node no place: %v.", more["relay"], more["code"])
+		default:
+			return
+		}
 	default:
 		return
 	}
@@ -543,7 +563,7 @@ func (n *Node) up(id string) {
 	if event {
 		i.Up, i.Since = true, now
 		n.changed.Store(true)
-		said = obj{"peer": i.Name, "id": id, "addr": c.IP.String(), "address": c.Used.Address, "transport": "https"}
+		said = obj{"peer": i.Name, "id": id, "addr": c.IP.String(), "address": c.Used.Address, "transport": c.Used.Binding}
 	}
 	n.armNow()
 	live := len(n.table.Live(now)) > 0

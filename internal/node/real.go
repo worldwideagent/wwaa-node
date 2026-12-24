@@ -162,6 +162,7 @@ func (n *Node) Close() {
 		if labControl != nil {
 			_ = labControl.Close()
 		}
+		n.stopRelay()
 		n.server.close()
 		n.client.close()
 		n.rest()

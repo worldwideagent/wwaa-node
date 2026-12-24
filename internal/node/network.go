@@ -61,6 +61,9 @@ func (n *Node) networkReturned() {
 		n.attemptAfter = n.clock.Forward() + mesh.FirstAttemptWait(n.rnd)
 	}
 	n.mu.Unlock()
+	if n.cfg.UseRelay {
+		n.relay.target.NetworkReturned()
+	}
 }
 
 // machineAddresses names the addresses of this machine that lead to others, or "" when there is none.

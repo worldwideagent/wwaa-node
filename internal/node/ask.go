@@ -115,6 +115,13 @@ func (n *Node) mayTry(ctx context.Context, a mesh.Address, id string, free bool)
 	if p.ip, _ = n.locate(a); !p.ip.IsValid() {
 		return ctx, tryAttempt{}, false
 	}
+	if p.relay == nil || p.relay.at != a || p.relay.id != id { // a search brings the way of the record that it has found
+		p.relay = n.routeTo(a, id)
+	}
+	if a.Binding == mesh.RelayBinding && p.relay == nil {
+		return ctx, tryAttempt{}, false // no connection without the pins of the relay and of the node, and no attempt
+	}
+	a.Address = mesh.AttemptKey(a, id)
 	if n.table.Now {
 		host := mesh.HostSpan(p.ip)
 		n.mu.Lock()
@@ -267,6 +274,9 @@ func (n *Node) answered(att tryAttempt, id string) {
 func (n *Node) pinsOf(id, address string) []string {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	if w, ok := n.ways[id].At[address]; ok {
+		return w.Target
+	}
 	if i := n.info[id]; i != nil {
 		return i.Pins[address]
 	}
@@ -336,7 +346,7 @@ func (n *Node) heardFrom(host string) {
 		return mesh.HostKey(ip) == host
 	}
 	for id, s := range n.silent {
-		if c := n.table.Get(id); c != nil && !s.next.IsZero() && c.IP.IsValid() && same(c.IP) {
+		if c := n.table.Get(id); c != nil && !s.next.IsZero() && c.Used.Binding != mesh.RelayBinding && c.IP.IsValid() && same(c.IP) {
 			s.next = time.Time{}
 		}
 	}
@@ -436,6 +446,9 @@ func (n *Node) asking(id string, err error) {
 
 func (n *Node) askNow(ctx context.Context, p mesh.Peer, q question) (*answer, error) {
 	err := errNoAddress
+	if at := n.directOf(p.ID); len(at) > 0 && n.proveNow(ctx, mesh.Peer{ID: p.ID, At: at}, "") == nil { // the relay is needed no more
+		p.At = at
+	}
 	n.waitForNames(ctx, p.At)
 	for _, a := range p.At {
 		free := false
@@ -448,6 +461,9 @@ func (n *Node) askNow(ctx context.Context, p mesh.Peer, q question) (*answer, er
 		}
 		ctx, att, ok := n.mayTry(ctx, a, p.ID, free)
 		if !ok {
+			if free && a.Binding == mesh.RelayBinding && n.routeTo(a, p.ID) == nil {
+				err = errPin // its record names this relay no more, so this contact has to leave
+			}
 			continue
 		}
 		pins := n.pinsOf(p.ID, a.Address)
@@ -498,6 +514,9 @@ func (n *Node) learn(id string, a *answer, sure bool) {
 	now := n.clock.Now()
 	for _, p := range a.Near {
 		n.table.IntroduceBy(id, p, now)
+	}
+	for _, r := range a.Records {
+		n.rememberWays(r)
 	}
 	if sure {
 		n.movedTo(id, statedRegion(a.Found), now)
@@ -620,6 +639,9 @@ func (n *Node) proveAt(ctx context.Context, a mesh.Address, id, source string, a
 	matched := len(want) > 0
 	if matched && !slices.Contains(want, got.pin) {
 		return wwap.Refuse(wwap.BindingMismatch, "the TLS key matches no pin")
+	}
+	if !matched && a.Binding == mesh.RelayBinding {
+		return errPin
 	}
 	proofAtt := att
 	if !matched { // no pins: a signature over a fresh nonce
@@ -760,6 +782,7 @@ func (n *Node) arrivedLocked(r *wwap.Record, from string, now time.Time) {
 // new here or not (MSH-028, with -intake record). It has the sources of the contact that
 // returned or offered the record, and none when somebody else did.
 func (n *Node) nameIssuer(r *wwap.Record, sources []string, fromGroup string, now time.Time) {
+	defer n.rememberWays(r)
 	if r.Type == "wwap.node" && r.Obj["withdrawn"] != true && r.Str("issuer") != n.self.ID {
 		at, _ := locators(r)
 		if n.table.Now && len(at) == 0 {
