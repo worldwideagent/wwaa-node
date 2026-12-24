@@ -97,6 +97,9 @@ func (r *Record) nodeStructure() error {
 	if err := checkProfiles(r.Arr("profiles")); err != nil {
 		return err
 	}
+	if _, exists := r.Map("extensions")[ExtOutsideCarriers]; exists && r.Obj["withdrawn"] == true {
+		return fail(BindingMismatch, "a withdrawal has no %s extension", ExtOutsideCarriers)
+	}
 	for _, l := range r.Arr("at") {
 		m := l.(map[string]any)
 		if err := CheckAddress(m["binding"].(string), m["address"].(string)); err != nil {

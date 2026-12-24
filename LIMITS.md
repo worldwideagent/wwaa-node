@@ -14,7 +14,7 @@ This page states plainly what this program cannot do, what it does not include y
 ## What this version does not implement
 
 - **Missing mesh roles:** `directory` (searching all records with filters), `mailbox` (holding messages for offline nodes), `keeper` (storing shared files and ledgers), and `witness` (recording events for others) are not active in `wwaa-node` 0.1.2.
-- **Missing discovery and carriers:** local network discovery (multicast DNS) and other ways to carry records (such as DNS, radio, relays, or Bundle Protocol) are not included.
+- **Missing discovery and carriers:** local network discovery (multicast DNS) and other carriers (such as DNS, radio, or Bundle Protocol) are not included. The optional BitTorrent DHT and HTTPS `/bep44/` carrier is off by default and has not been tested on the open internet.
 - **No ledger or payments:** the KNC payment ledger and paid exchanges are not part of this program.
 - **No Windows:** version 0.1.2 runs on Linux and macOS.
 - **Single transport:** nodes speak HTTPS over TCP with TLS 1.3 only. Alternative transports (QUIC, WebSocket, and direct TLS frame streams) are not active.

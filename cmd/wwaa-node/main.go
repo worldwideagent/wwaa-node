@@ -80,13 +80,14 @@ func initCommand(args []string, in io.Reader, out, errOut io.Writer) error {
 	f.SetOutput(errOut)
 	var dir, listen, meshName, join, name string
 	var addresses addressFlags
-	var yes bool
+	var yes, carrier bool
 	f.StringVar(&dir, "data", "", "data folder")
 	f.StringVar(&listen, "listen", "", "IP address and port on which to listen")
 	f.Var(&addresses, "address", "HTTPS address to publish; repeat for more than one")
 	f.StringVar(&meshName, "mesh", "", "private mesh name")
 	f.StringVar(&join, "join", "", "card or pack from which to join")
 	f.StringVar(&name, "name", "", "operator name for this node")
+	f.BoolVar(&carrier, "carrier", false, "enable outside carrier (off by default)")
 	f.BoolVar(&yes, "yes", false, "confirm participation without reading standard input")
 	if err := f.Parse(args); err != nil {
 		return err
@@ -124,6 +125,9 @@ func initCommand(args []string, in io.Reader, out, errOut io.Writer) error {
 		}
 	}
 	printConsent(out, listen, addresses, meshName)
+	if carrier {
+		fmt.Fprintln(out, "With the outside carrier on, everybody who has the node record can follow the node to each new address, and strangers in the outside network see the item.")
+	}
 	if !yes {
 		fmt.Fprint(out, "Type yes to make this identity and join this mesh: ")
 		line, err := bufio.NewReader(in).ReadString('\n')
@@ -135,7 +139,7 @@ func initCommand(args []string, in io.Reader, out, errOut io.Writer) error {
 		}
 	}
 	cfg := node.FileConfig{Mesh: meshName, Listen: listen, Addresses: addresses, Name: name,
-		MaxRecords: node.DefaultMaxRecords, MaxBytes: node.DefaultMaxBytes, QuestionsPerSecond: node.DefaultRate}
+		MaxRecords: node.DefaultMaxRecords, MaxBytes: node.DefaultMaxBytes, QuestionsPerSecond: node.DefaultRate, Carrier: carrier}
 	self, err := node.InitDir(dir, "slh-dsa-shake-128s", time.Now().UTC(), cfg, joinBytes)
 	if err != nil {
 		return err

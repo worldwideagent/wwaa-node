@@ -35,6 +35,8 @@ type Config struct {
 	MaxBytes                                            int64
 	MaxRecords, Hedge, Keys                             int
 	BootWait, OwnName, Unlisted, Real, Events           bool
+	Carrier                                             bool
+	CarrierRelay                                        string
 	NoPins                                              bool // test only: the own node record names no pin (MSH-026, point 3)
 	Out                                                 io.Writer
 }
@@ -48,6 +50,7 @@ type Node struct {
 	self          *Self
 	client        *Client
 	server        *server
+	carrier       *nodeCarrier
 	count         Counters
 	began         time.Time
 	outMu         sync.Mutex
@@ -177,7 +180,8 @@ type stateFile struct {
 	FormerAt time.Time            `json:"former_at,omitzero"`
 
 	// Digests of accepted records of others kept in the publication schedule (MSH-035).
-	Foreign []string `json:"foreign,omitempty"`
+	Foreign []string      `json:"foreign,omitempty"`
+	Carrier *carrierState `json:"carrier,omitempty"`
 }
 
 // Policy is what this node accepts: the suites that it can check.
@@ -185,6 +189,12 @@ func Policy() wwap.Policy { return wwap.Policy{} }
 
 // Open reads the folder of the node or makes a new one.
 func Open(cfg Config) (*Node, error) {
+	if cfg.Carrier && !cfg.Final {
+		return nil, fmt.Errorf("carrier requires Final")
+	}
+	if cfg.Out == nil {
+		cfg.Out = io.Discard
+	}
 	rules, err := cfg.resolve()
 	if err != nil {
 		return nil, err
@@ -273,6 +283,16 @@ func Open(cfg Config) (*Node, error) {
 	}
 	if !n.choosing { // the answers name the region of the present node record (MSH-019)
 		n.hold.SetRegion(n.table.Own())
+	}
+	if cfg.Carrier {
+		n.carrier = newNodeCarrier(n, stored.Carrier)
+	} else {
+		for _, c := range append(n.table.Contacts(), n.table.Former()...) {
+			if c.Carrier != "" {
+				c.Carrier = ""
+				n.changed.Store(true)
+			}
+		}
 	}
 	n.server = newServer(n)
 	return n, nil
@@ -388,7 +408,7 @@ func (n *Node) save() error {
 		}
 		f := stateFile{Table: t, Covers: n.covers, Timer: n.timer, Checks: n.checks, Guard: n.guard, Info: n.info, Hands: n.hands, ReadBack: n.readBack,
 			Moved: n.moved, Reached: n.reached, Stated: n.stated, Second: n.second, Hosts: n.hosts, Gone: n.gone, Heard: n.outside.heardUntil(now), Young: n.young, Choosing: n.choosing,
-			Foreign: n.foreignNamesLocked()}
+			Foreign: n.foreignNamesLocked(), Carrier: n.carrierStateLocked()}
 		if n.rules.long {
 			f.Findable, f.Copies, f.Regions, f.FormerAt = n.findableNow(), n.copies, n.regions, n.formerAt
 		}
@@ -475,6 +495,16 @@ func (n *Node) logReadable(ev string, more obj) {
 		if more["fatal"] == true {
 			text += fmt.Sprintf(" Stopping because the store in %v may be half changed. The last change was not written, so restarting is safe. If startup fails again, restore records.jsonl from a backup, or move it away and join again with a card.", more["folder"])
 		}
+	case "carrier_publish":
+		if more["ok"] != false || more["tell"] != true {
+			return
+		}
+		text = fmt.Sprintf("Carrier publication failed (%v).", more["transport"])
+	case "carrier_lookup":
+		if more["found"] != false || more["tell"] != true {
+			return
+		}
+		text = "Carrier recovery lookup failed."
 	case "leaving":
 		text = "The node is publishing withdrawals."
 	case "left":
@@ -537,6 +567,9 @@ func (n *Node) up(id string) {
 	n.outside.answered(id, now)
 	n.covers.Answered(now)
 	n.covers.Settle(now, func(r mesh.Region) bool { return n.whole(r, now) })
+	if n.carrier != nil {
+		n.carrier.recovery.Contact()
+	}
 	c, i := n.table.Get(id), n.info[id]
 	event := c != nil && i != nil && !i.Up
 	var said obj // built under mu, because the next answer changes both
@@ -560,9 +593,13 @@ func (n *Node) up(id string) {
 func (n *Node) down(id string) {
 	n.mu.Lock()
 	now := n.clock.Now()
+	hadHealthy := n.carrier != nil && n.hasHealthyLiveLocked(now)
 	var removed bool
 	c := n.table.Get(id)
 	n.places("failed", id, now, func() { removed = n.table.Failed(id, now) })
+	if hadHealthy && !n.hasHealthyLiveLocked(now) {
+		n.carrier.recovery.Contact()
+	}
 	if removed {
 		n.regions.Lost(c.Region, n.table.Own())
 	}

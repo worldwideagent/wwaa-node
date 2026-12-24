@@ -62,6 +62,7 @@ type Contact struct {
 	Group      string      `json:"group"`
 	PinMatched bool        `json:"pin_matched"`
 	Unlisted   bool        `json:"unlisted,omitempty"` // its node record has listed false (MSH-008)
+	Carrier    string      `json:"carrier,omitempty"`  // optional ed25519 key for MSH-025 way 5
 	Known      time.Time   `json:"known"`              // since its first proof
 	Answered   time.Time   `json:"answered"`
 	Fails      []time.Time `json:"fails,omitempty"`      // failed questions in a row: the first one and the newest
