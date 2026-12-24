@@ -171,14 +171,16 @@ func (n *Node) localAnswer(key mesh.Key, types []string) (records []*wwap.Record
 	if err != nil {
 		return nil, nil
 	}
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	_, with, ev, err := n.hold.Find(q, "", nil, false, n.clock.Now())
-	if err != nil {
+	var with []obj
+	var ev obj
+	if foreign(n, "local/store", "store", nil, true, func() {
+		_, with, ev, err = n.hold.Find(q, "", nil, false, n.clock.Now())
+	}) || err != nil {
 		return nil, nil
 	}
 	for _, o := range with {
-		if r, err := wwap.CheckRecord(o, o["type"].(string)); err == nil {
+		t, _ := o["type"].(string)
+		if r, err := foreignCheck(n, "local/record", "store", o, t); err == nil {
 			records = append(records, r)
 		}
 	}

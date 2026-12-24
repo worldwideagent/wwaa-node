@@ -21,6 +21,7 @@ type Put struct {
 type Result struct {
 	Name, Status string // kept, known or refused
 	Code, Known  *string
+	Record       *wwap.Record // checked already; not part of the wire answer
 }
 
 func kept(name string) Result  { return Result{Name: name, Status: "kept"} }

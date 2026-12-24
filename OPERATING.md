@@ -75,6 +75,8 @@ If a node starts from an old backup or a second copy runs elsewhere, it will see
 
 If `node.json` exists and is damaged or unreadable, the node refuses to start. Restore `node.json` from a backup, or move it away and join again with a card. If `node.json` is missing while `records.jsonl` already holds records of this node, the node treats the clock as in doubt until you run `confirm-clock`.
 
+The node ends itself when its program fails in the middle of a change of the record store. The last line of the log then says `foreign_panic` or "Stopping because store state may be half changed", with the folder. The unfinished change is not used again. The systemd service starts the node after 10 seconds, and starting it by hand is safe too. If it ends again and again, stop it, keep the folder and report the line.
+
 ## Wrong clock
 
 If the system clock moves back by up to 300 seconds, the node pauses signing until the clock catches up. If the clock moves back by more than 300 seconds, jumps by more than 300 seconds, or starts more than 24 hours ahead of the last stored time, the node logs an error (`status` shows it as a warning), stops signing, and stops deleting expired records. If most recent contacts disagree with the node's clock by more than 300 seconds, it also stops deleting expired records. Fix the clock (for example with network time sync), verify the real UTC time, and run `wwaa-node confirm-clock -data DIR` (a clock block can also clear automatically once the clock passes the stored time and agrees within 300 seconds with most live contacts). You can run `status` and `confirm-clock` while the node is running or stopped.

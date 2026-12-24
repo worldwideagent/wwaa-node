@@ -6,6 +6,7 @@
 - **Region of a new node.** The size of the region now follows from all nodes that the new node knows after its first lookup, not only from its few contacts.
 - **After sleep.** A computer that slept and wakes with the same address asks its contacts again at once. Before, this could take up to an hour. Tests cover it with a clock that is moved; nobody has tried it on a computer that really slept.
 - **Possible crash.** The lines `link_up` and `link_down` of the log read the name and the address of a contact while another answer could change them. In rare cases this could have ended the program. All versions before have this fault.
+- **Input that crashes the program.** When a record, an answer or a pack makes the program panic, the node now refuses that input, writes one line with its hash and goes on. Before, the node could stay silent for ever, because its central lock was not released. Only when a change of the record store had already begun does the node end itself, and the service starts it again.
 
 The first two differ from the draft of the standard that the README links to. They are meant for its next edition.
 

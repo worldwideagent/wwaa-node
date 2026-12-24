@@ -73,14 +73,19 @@ func (n *Node) askAt(ctx context.Context, a mesh.Address, pins []string, expect 
 		f, _ := body["record"].(obj)
 		expect, _ = f["issuer"].(string)
 	}
-	n.mu.Lock()
-	got, err := mesh.CheckAnswer(rec, expect, body, n.hold, n.clock.Now())
-	n.mu.Unlock()
+	got, err := n.checkForeignAnswer(rec, expect, body, r.body, group(a, r.ip))
 	if err != nil {
 		return nil, err
 	}
 	purposeOf(ctx).load.answer(got)
 	return &answer{got, a, r}, nil
+}
+
+func (n *Node) checkForeignAnswer(q *wwap.Record, expect string, body obj, raw []byte, from string) (got *mesh.Answer, err error) {
+	if foreign(n, "find/answer", from, raw, true, func() { got, err = mesh.CheckAnswer(q, expect, body, n.hold, n.clock.Now()) }) {
+		err = wwap.Refuse(wwap.Malformed, "the answer panicked its reader")
+	}
+	return
 }
 
 // tryAttempt tracks one connection attempt permitted by mayTry.
@@ -686,9 +691,9 @@ func (n *Node) proven(rec *wwap.Record, at []mesh.Address, pins map[string][]str
 	var placed bool
 	n.places("proven", id, now, func() { placed = n.table.Proven(c, now) })
 	n.outside.answered(id, now)
-	n.offerLocked(got.Records, got.Evidence, group(used, got.ip), n.table.Sources(id), now)
-	name := i.Name
+	sources, name := n.table.Sources(id), i.Name
 	n.mu.Unlock()
+	n.offerLocked(got.Records, got.Evidence, group(used, got.ip), sources, now)
 	n.up(id)
 	n.learn(id, got)
 	n.log("proven", obj{"peer": name, "id": id, "address": used.Address, "placed": placed, "pin": matched})
@@ -708,15 +713,14 @@ func (n *Node) offerLocked(records []*wwap.Record, evidence obj, from string, so
 		for _, r := range part {
 			p.Records = append(p.Records, r.Obj)
 		}
-		for i, r := range n.hold.Offer(p, from, now) {
-			if r.Status == "kept" {
-				kept++
-				n.arrivedLocked(part[i], from, now)
-			}
-			if r.Status != "refused" {
-				n.nameIssuer(part[i], sources, from, now)
-			}
+		var results []mesh.Result
+		if foreign(n, "answer/offer", from, nil, true, func() {
+			now = n.clock.Now() // the lock was free since the last part
+			results = n.hold.Offer(p, from, now)
+		}) {
+			results = mesh.RefusePut(p)
 		}
+		kept += n.applyResults(results, from, sources, nil, now)
 	}
 	return kept
 }

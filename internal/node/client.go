@@ -41,6 +41,7 @@ type Client struct {
 	local netip.Addr
 	mesh  string
 	n     *Counters
+	node  *Node
 	peaks *peaks
 	// opening counts one attempt. The caller calls the result when the connection is there, or not.
 	opening func(ctx context.Context, ip netip.Addr, waited time.Duration) (ended func())
@@ -440,7 +441,12 @@ func (c *Client) call(ctx context.Context, base, path string, pins []string, bod
 	if err != nil {
 		return nil, nil, err
 	}
-	v, err := wwap.ParseStrictDepth(r.body, wwap.MaxDepth+wwap.MessageLevels)
+	var v any
+	if foreign(c.node, "answer/parse", mesh.Group("https", base, r.ip), r.body, false, func() {
+		v, err = wwap.ParseStrictDepth(r.body, wwap.MaxDepth+wwap.MessageLevels)
+	}) {
+		err = wwap.Refuse(wwap.Malformed, "the answer panicked its reader")
+	}
 	if err != nil {
 		return nil, r, err
 	}
@@ -484,7 +490,7 @@ func isRefusal(err error) bool { var r *refusal; return errors.As(err, &r) }
 func (c *Client) fresh() *Client {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return &Client{local: c.local, mesh: c.mesh, n: c.n, peaks: c.peaks, opening: c.opening, places: c.places, yield: c.yield, now: c.now, speed: c.speed, pool: map[string]*pooled{}}
+	return &Client{local: c.local, mesh: c.mesh, n: c.n, node: c.node, peaks: c.peaks, opening: c.opening, places: c.places, yield: c.yield, now: c.now, speed: c.speed, pool: map[string]*pooled{}}
 }
 
 func (c *Client) close() {

@@ -77,11 +77,13 @@ func (n *Node) Pack() ([]byte, error) {
 	return n.pack()
 }
 
-func PackStatus(b []byte) (string, error) {
-	if _, err := wwap.ParseRecord(b, "wwap.card"); err == nil {
+func PackStatus(b []byte) (status string, err error) {
+	if _, err := foreignRecord(nil, "status/card", "operator", b, "wwap.card"); err == nil {
 		return "card", nil
 	}
-	_, status, _, err := mesh.ReadPack(b)
+	if foreign(nil, "status/pack", "operator", b, false, func() { _, status, _, err = mesh.ReadPack(b) }) {
+		err = wwap.Refuse(wwap.Malformed, "the pack panicked its reader")
+	}
 	return status, err
 }
 

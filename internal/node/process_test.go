@@ -293,8 +293,8 @@ func TestForeignRecordStaysInPublicationSchedule(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reopened.mu.Lock()
 	reopened.offerLocked([]*wwap.Record{rev2}, other.self.EvidenceSnapshot(), "peer", nil, reopened.clock.Now())
+	reopened.mu.Lock()
 	reopened.pruneForeignLocked(reopened.clock.Now()) // as before each turn, and every 10 seconds
 	reopened.mu.Unlock()
 	if hasForeign(reopened, foreign.rec.Digest()) {
@@ -1112,8 +1112,8 @@ func TestMeshRevisionInheritsForeignSchedule(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	n.mu.Lock()
 	n.offerLocked([]*wwap.Record{newer}, other.self.EvidenceSnapshot(), "peer", nil, n.clock.Now())
+	n.mu.Lock()
 	n.pruneForeignLocked(n.clock.Now())
 	var replacement *own
 	for _, o := range n.records {

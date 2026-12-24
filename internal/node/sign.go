@@ -215,7 +215,7 @@ func (n *Node) current(o obj, now time.Time) (best *wwap.Record) {
 	}
 	for _, name := range mark.Names {
 		if b, ok := n.hold.Get(name); ok {
-			if r, err := wwap.ParseRecord(b, ""); err == nil {
+			if r, err := foreignRecord(n, "own/store", "store", b, ""); err == nil {
 				return r
 			}
 		}
@@ -244,9 +244,14 @@ func (n *Node) loadHeldOwn(now time.Time) {
 
 // keepOwn puts an own record into the store and into the list of what has to be findable. The keys that only the
 // earlier revision had get the new one too (MSH-035). signed is false for a record from before the start.
-func (n *Node) keepOwn(r *wwap.Record, signed bool) error {
-	n.mu.Lock()
-	defer n.mu.Unlock()
+func (n *Node) keepOwn(r *wwap.Record, signed bool) (err error) {
+	if foreign(n, "own/keep", "own", nil, true, func() { err = n.keepOwnLocked(r, signed) }) {
+		err = fmt.Errorf("keeping the own record panicked")
+	}
+	return err
+}
+
+func (n *Node) keepOwnLocked(r *wwap.Record, signed bool) error {
 	if at := n.renewAt(r); at.Before(n.renew) && r.Obj["withdrawn"] != true { // a withdrawal is not renewed: the text says nothing
 		n.renew = at
 	}

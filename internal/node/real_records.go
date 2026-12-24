@@ -87,55 +87,80 @@ func (n *Node) PutBytes(b []byte) ([]any, error) {
 		}
 		return []any{obj{"status": "read", "code": nil}}, nil
 	}
-	v, err := wwap.ParseStrictDepth(b, wwap.MaxDepth+wwap.MessageLevels)
+	var v any
+	var p mesh.Put
+	var err error
+	bodyRead := false
+	if foreign(n, "operator/parse", "operator", b, false, func() {
+		v, err = wwap.ParseStrictDepth(b, wwap.MaxDepth+wwap.MessageLevels)
+		if err != nil {
+			return
+		}
+		bodyRead = true
+		if o, ok := v.(obj); ok && o["records"] != nil {
+			p, err = mesh.ParsePut(v)
+		} else if o, ok := v.(obj); ok && o["record"] != nil {
+			r, _ := o["record"].(obj)
+			e, _ := o["evidence"].(obj)
+			p = mesh.Put{Records: []map[string]any{r}, Evidence: e}
+		} else if o, ok := v.(obj); ok {
+			p = mesh.Put{Records: []map[string]any{o}, Evidence: emptyEvidence()}
+		}
+	}) {
+		return nil, wwap.Refuse(wwap.Malformed, "the put body panicked its reader")
+	}
 	if err != nil {
+		if bodyRead {
+			return nil, err
+		}
 		return nil, fmt.Errorf("the signed record or put body cannot be read: %w", err)
 	}
-	var p mesh.Put
-	if o, ok := v.(obj); ok && o["records"] != nil {
-		p, err = mesh.ParsePut(v)
-	} else if o, ok := v.(obj); ok && o["record"] != nil {
-		r, _ := o["record"].(obj)
-		e, _ := o["evidence"].(obj)
-		p = mesh.Put{Records: []map[string]any{r}, Evidence: e}
-	} else if o, ok := v.(obj); ok {
-		p = mesh.Put{Records: []map[string]any{o}, Evidence: emptyEvidence()}
+	if len(p.Records) == 0 {
+		return nil, fmt.Errorf("the file has no signed record; provide a record with its evidence")
 	}
-	if err == nil && len(p.Records) == 0 {
-		err = fmt.Errorf("the file has no signed record; provide a record with its evidence")
-	}
-	if err != nil {
-		return nil, err
-	}
+	n.imports.Lock()
+	defer n.imports.Unlock()
 	parsed := make([]*wwap.Record, len(p.Records))
 	for i, raw := range p.Records {
-		if r, err := wwap.CheckRecord(raw, ""); err == nil {
-			parsed[i] = r
-		}
+		parsed[i], _ = foreignCheck(n, "operator/record", "operator", raw, "")
 	}
-	n.mu.Lock()
-	now := n.clock.Now()
-	if n.foreignWouldExceedLocked(parsed, now) {
-		n.mu.Unlock()
+	var now time.Time
+	var exceed bool
+	if foreign(n, "operator/limit", "operator", b, true, func() {
+		now = n.clock.Now()
+		exceed = n.foreignWouldExceedLocked(parsed, now)
+	}) {
+		return nil, wwap.Refuse(wwap.Malformed, "the record limit panicked its reader")
+	}
+	if exceed {
 		return nil, wwap.Refuse(wwap.Busy, "the node already schedules the limit of %d records of others; wait until some expire", maxForeign)
 	}
-	results := n.hold.Offer(p, "operator", now)
+	var results []mesh.Result
+	if foreign(n, "operator/offer", "operator", b, true, func() {
+		now = n.clock.Now()
+		results = n.hold.Offer(p, "operator", now)
+	}) {
+		results = mesh.RefusePut(p)
+	}
 	out, scheduled := []any{}, false
 	var schedErr error
-	for i, x := range results {
-		out = append(out, x.JSON())
-		if x.Status == "refused" || i >= len(parsed) || parsed[i] == nil {
-			continue
-		}
-		if n.isForeignScheduled(parsed[i]) {
-			if err := n.keepForeignLocked(parsed[i], now); err != nil && schedErr == nil {
-				schedErr = err
-			} else if err == nil {
-				scheduled = true
+	if foreign(n, "operator/note", "operator", b, true, func() {
+		for _, x := range results {
+			out = append(out, x.JSON())
+			if x.Status == "refused" || x.Record == nil {
+				continue
+			}
+			if n.isForeignScheduled(x.Record) {
+				if err := n.keepForeignLocked(x.Record, now); err != nil && schedErr == nil {
+					schedErr = err
+				} else if err == nil {
+					scheduled = true
+				}
 			}
 		}
+	}) {
+		return nil, wwap.Refuse(wwap.Malformed, "the records panicked their reader")
 	}
-	n.mu.Unlock()
 	if schedErr != nil {
 		return nil, schedErr
 	}

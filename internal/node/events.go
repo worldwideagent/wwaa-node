@@ -63,13 +63,13 @@ func (n *Node) held(verify bool) []heldRecord {
 	v := &verifier{n: n, now: now, known: map[string]*wwap.Store{}, wrong: map[string]string{}}
 	out := make([]heldRecord, 0, len(list))
 	for _, h := range list {
-		n.mu.Lock() // one by one, because a full store takes a while
-		b, ok := n.hold.Get(h.Name)
-		n.mu.Unlock()
-		if !ok {
+		var b []byte
+		var ok bool
+		// One by one, because a full store takes a while.
+		if foreign(n, "held/get", "store", []byte(h.Name), true, func() { b, ok = n.hold.Get(h.Name) }) || !ok {
 			continue
 		}
-		if r, err := wwap.ParseRecord(b, ""); err == nil {
+		if r, err := foreignRecord(n, "held/store", "store", b, ""); err == nil {
 			issuer := r.Str("issuer")
 			if issuer == "" {
 				issuer = identityIn(r.Obj)
@@ -78,8 +78,8 @@ func (n *Node) held(verify bool) []heldRecord {
 			if slot := mesh.SlotOf(r); slot != "" {
 				row.Given = n.outside.givenOf(slot)
 			}
-			if verify {
-				row.Signature = v.check(r)
+			if verify && foreign(n, "held/verify", "store", b, false, func() { row.Signature = v.check(r) }) {
+				continue
 			}
 			out = append(out, row)
 		}

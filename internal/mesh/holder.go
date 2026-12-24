@@ -169,6 +169,8 @@ type Holder struct {
 	// without a torn last one. After such a loss the node acts as MSH-037 says for an
 	// older copy of its store.
 	Damaged int
+	// Panic reports a panic caused by one offered object. The caller logs it.
+	Panic func(kind, group string, raw []byte, value any)
 
 	self, mesh string
 	pol        wwap.Policy
@@ -210,6 +212,7 @@ type Holder struct {
 	keyPlaces          int                      // of one type under one key
 	copyFrom, copyStep int64                    // a smaller file is never written again, and bytes that one change copies at least
 	drawn              func(slot string) uint64 // a test gives its own draw
+	changing           bool                     // a store change has begun
 }
 
 // sender counts what came from one address group.
@@ -321,6 +324,12 @@ func (h *Holder) inside(keys []ListKey) bool {
 // Changed grows with every new record, for the member `wait` of a question.
 func (h *Holder) Changed() uint64 { return h.changed }
 
+// Changing reports whether a store change is in progress.
+func (h *Holder) Changing() bool { return h.changing }
+
+// ClearChanging clears a completed store change before guarded foreign work.
+func (h *Holder) ClearChanging() { h.changing = false }
+
 // Ahead is a verified record of this node itself with a higher revision than it
 // knew (MSH-064), or nil.
 func (h *Holder) Ahead() *wwap.Record { return h.ahead }
@@ -329,12 +338,18 @@ func (h *Holder) Ahead() *wwap.Record { return h.ahead }
 
 // commit writes one change and then lets it take effect.
 func (h *Holder) commit(c *change, payload []byte, isObject bool) error {
+	was := h.changing
+	h.changing = true
 	cur, next, err := h.log.write(c, payload, isObject)
-	if err != nil {
-		return err
+	if err == nil {
+		h.apply(c, cur, next)
+		if OfferTestHook != nil {
+			OfferTestHook("commit", payload, true)
+		}
+		err = h.copySome(int64(len(payload)))
 	}
-	h.apply(c, cur, next)
-	return h.copySome(int64(len(payload)))
+	h.changing = was
+	return err
 }
 
 // apply is the one place where the state changes, now and when the file is read.
@@ -415,8 +430,14 @@ func (h *Holder) endsAt(it *item) {
 func (h *Holder) party(id string) *party {
 	p := h.parties[id]
 	if p == nil {
+		was := h.changing
+		h.changing = true
+		if OfferTestHook != nil {
+			OfferTestHook("party", nil, true)
+		}
 		p = &party{}
 		h.parties[id] = p
+		h.changing = was
 	}
 	return p
 }

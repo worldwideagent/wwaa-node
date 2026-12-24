@@ -124,7 +124,7 @@ func (n *Node) successorLocked(o *own, now time.Time) *wwap.Record {
 	if !ok {
 		return nil
 	}
-	r, err := wwap.ParseRecord(b, "")
+	r, err := foreignRecord(n, "successor/store", "store", b, "")
 	if err != nil {
 		return nil
 	}
@@ -290,25 +290,27 @@ func (n *Node) loadForeign(names []string, now time.Time) {
 		if !ok {
 			continue
 		}
-		r, err := wwap.ParseRecord(b, "")
-		if err != nil || !n.isForeignScheduled(r) || mesh.CheckPeriod(r, now) != nil {
-			continue
-		}
-		slot := mesh.SlotOf(r)
-		if slot != "" {
-			mark := n.hold.MarkOf(slot, now)
-			if mark == nil || mark.Contradicted() || mark.Revision > mesh.RevisionOf(r) || !slices.Contains(mark.Names, name) {
-				continue
+		foreign(n, "foreign/load", "store", b, false, func() { // a record that cannot be read must not end each start
+			r, err := foreignRecord(n, "foreign/store", "store", b, "")
+			if err != nil || !n.isForeignScheduled(r) || mesh.CheckPeriod(r, now) != nil {
+				return
 			}
-		}
-		fresh := &own{rec: r, foreign: true, done: n.again, kept: map[string]time.Time{}, over: map[string]bool{}}
-		for _, k := range mesh.KeysOf(r) {
-			fresh.keys = append(fresh.keys, newKey(k))
-		}
-		if n.rules.long {
-			n.remember(fresh)
-		}
-		n.records = append(n.records, fresh)
+			slot := mesh.SlotOf(r)
+			if slot != "" {
+				mark := n.hold.MarkOf(slot, now)
+				if mark == nil || mark.Contradicted() || mark.Revision > mesh.RevisionOf(r) || !slices.Contains(mark.Names, name) {
+					return
+				}
+			}
+			fresh := &own{rec: r, foreign: true, done: n.again, kept: map[string]time.Time{}, over: map[string]bool{}}
+			for _, k := range mesh.KeysOf(r) {
+				fresh.keys = append(fresh.keys, newKey(k))
+			}
+			if n.rules.long {
+				n.remember(fresh)
+			}
+			n.records = append(n.records, fresh)
+		})
 	}
 }
 
@@ -577,10 +579,10 @@ func (n *Node) publish(ctx context.Context, o *own, k *ownKey) (copies int) {
 // working keys, because a record can be older than the present one.
 func (n *Node) evidenceFor(r *wwap.Record) obj {
 	if signer := cmp.Or(r.Str("issuer"), r.Str("identity"), wwap.SignerOf(r)); signer != "" {
-		n.mu.Lock()
-		ev := n.hold.EvidenceFor(signer)
-		n.mu.Unlock()
-		return ev
+		var ev obj
+		if !foreign(n, "evidence/store", "store", nil, true, func() { ev = n.hold.EvidenceFor(signer) }) && ev != nil {
+			return ev
+		}
 	}
 	return n.self.EvidenceSnapshot()
 }
@@ -681,7 +683,7 @@ func (n *Node) put(ctx context.Context, p mesh.Peer, f *offer) (group string, ke
 			n.tried(att)
 			continue
 		}
-		if mesh.CheckResults(put, got) != nil {
+		if foreign(n, "put/answer", groupOf(a, r), r.body, false, func() { err = mesh.CheckResults(put, got) }) || err != nil {
 			n.tried(att)
 			return "", false
 		}
@@ -758,30 +760,29 @@ func (n *Node) meetOwn(r *wwap.Record) {
 // most once in 600 seconds, except for a withdrawal. A record that publishSoon sees while the node has no contact
 // waits for the timer and does not use that action.
 func (n *Node) publishSoon() {
-	n.mu.Lock()
 	var due []*own
-	if len(n.table.Contacts()) > 0 {
-		now := n.clock.Now()
-		for _, o := range n.records {
-			if o.done {
-				continue
+	if foreign(n, "publish/soon", "store", nil, true, func() {
+		if len(n.table.Contacts()) > 0 {
+			now := n.clock.Now()
+			for _, o := range n.records {
+				if o.done {
+					continue
+				}
+				o.done = true
+				if n.cfg.Final && !n.slotReady(o, now) {
+					continue
+				}
+				if n.cfg.Final {
+					n.slotUsed(o, now)
+				}
+				due = append(due, o)
 			}
-			o.done = true
-			if n.cfg.Final && !n.slotReady(o, now) {
-				continue
+		} else if n.cfg.Final {
+			for _, o := range n.records {
+				o.done = true
 			}
-			if n.cfg.Final {
-				n.slotUsed(o, now)
-			}
-			due = append(due, o)
 		}
-	} else if n.cfg.Final {
-		for _, o := range n.records {
-			o.done = true
-		}
-	}
-	n.mu.Unlock()
-	if len(due) == 0 {
+	}) || len(due) == 0 {
 		return
 	}
 	n.startTask(func() {
