@@ -35,6 +35,11 @@ Set `-listen` to a local interface and port (such as `0.0.0.0:8443` or `[::]:844
 
 The node uses TLS 1.3 encryption with its own self-signed certificate. Other nodes check the certificate by its public key pin (the cryptographic fingerprint of the TLS key), so you do not need a certificate authority. If you publish a host name in `-address`, publish an IP address too when possible.
 
+## Optional Tor locator
+Set `"tor_socks": "127.0.0.1:9050"` in `config.json`; the node does not start Tor, so run C Tor 0.4.9.17 or later yourself.
+Add a canonical v3 onion URL to `addresses` and keep a public `https` address; Tor's `HiddenServicePort` must point to the configured `listen` address.
+The HTTPS address stays required and public: an onion locator does not hide the node's real address.
+
 ## Behind a router without an open port
 
 Omit `-address` during `init`. You must still pass `-listen` (for example `-listen 127.0.0.1:0` or `-listen 127.0.0.1:8443`), because `run` always binds a local TCP port. The node connects out to contacts, answers local `find` and `put` commands, and publishes no address. Its node record says that it does not want to be found, so other nodes do not pass it on. `status` states that no address is published.

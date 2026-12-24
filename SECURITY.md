@@ -14,6 +14,10 @@ Report it privately on GitHub:
 
 The maintainers read the report, answer in the same private thread, and agree with you on when details become public. This is a small experimental project, so there are no guaranteed response times yet.
 
+## Tor and onion addresses
+Tor is optional and the node never starts it; the operator provides and protects the local SOCKS proxy.
+A public `https` address remains required beside an onion locator, so Tor does not conceal the node's real address.
+
 ## What is in scope
 
 - The `wwaa-node` program and all Go packages in this repository (`internal/wwap`, `internal/mesh`, `internal/node`).

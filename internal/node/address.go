@@ -36,12 +36,16 @@ func listenAddress(s string) (netip.Addr, error) {
 
 // CheckAddresses checks all locators before init writes anything.
 func CheckAddresses(addresses []string) error {
+	return checkAddresses(addresses, publicAddress)
+}
+
+func checkAddresses(addresses []string, check func(string) error) error {
 	if len(addresses) > 8 {
 		return fmt.Errorf("at most 8 addresses can be published; remove %d", len(addresses)-8)
 	}
 	seen := map[string]bool{}
 	for _, address := range addresses {
-		if err := publicAddress(address); err != nil {
+		if err := check(address); err != nil {
 			return err
 		}
 		if seen[address] {

@@ -20,12 +20,14 @@ import (
 	"time"
 
 	"github.com/worldwideagent/wwaa-node/internal/mesh"
+	"github.com/worldwideagent/wwaa-node/internal/onion"
 	"github.com/worldwideagent/wwaa-node/internal/wwap"
 )
 
 // Config is what the flags say.
 type Config struct {
 	Name, Region, Mesh, Dir, Listen, Suite, ClockFile   string
+	TorSOCKS                                            string
 	Intake, Attempts, Quick, Offer, Again, Paths, Waits string // see switches.go
 	Final                                               bool
 	DNS, Domain                                         string // name server with port, and the domain of the lab
@@ -131,6 +133,8 @@ type Node struct {
 type info struct {
 	Name     string              `json:"name,omitempty"`
 	Pins     map[string][]string `json:"pins"` // address: pins
+	At       []mesh.Address      `json:"at,omitempty"`
+	Expires  time.Time           `json:"expires,omitzero"`
 	Up       bool                `json:"up,omitempty"`
 	Since    time.Time           `json:"since"`
 	Away     time.Duration       `json:"away"` // our clock minus as_of
@@ -221,6 +225,9 @@ func Open(cfg Config) (*Node, error) {
 	n.peaks = newPeaks(n.log)
 	n.client = NewClient(addr, cfg.Mesh, &n.count, n.peaks)
 	n.client.node = n
+	if cfg.TorSOCKS != "" {
+		n.client.tor = &onion.Dialer{Enabled: true, Listener: cfg.TorSOCKS, Context: n.ctx, Public: cfg.Mesh == "public", CheckRecord: n.checkTorRecord, StartTask: n.startTask}
+	}
 	n.client.yield, n.client.opening, n.client.speed = rules.asked, n.opening, cfg.Speed
 	if cfg.DNS != "" || cfg.Real {
 		n.names = newNames(n, cfg.DNS)
@@ -543,7 +550,7 @@ func (n *Node) up(id string) {
 	if event {
 		i.Up, i.Since = true, now
 		n.changed.Store(true)
-		said = obj{"peer": i.Name, "id": id, "addr": c.IP.String(), "address": c.Used.Address, "transport": "https"}
+		said = obj{"peer": i.Name, "id": id, "addr": c.IP.String(), "address": c.Used.Address, "transport": c.Used.Binding}
 	}
 	n.armNow()
 	live := len(n.table.Live(now)) > 0

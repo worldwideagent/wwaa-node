@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/worldwideagent/wwaa-node/internal/mesh"
+	"github.com/worldwideagent/wwaa-node/internal/onion"
 	"github.com/worldwideagent/wwaa-node/internal/wwap"
 )
 
@@ -647,8 +648,8 @@ func (n *Node) put(ctx context.Context, p mesh.Peer, f *offer) (group string, ke
 		put.Records, list = append(put.Records, o.rec.Obj), append(list, o.rec.Obj)
 	}
 	purposeOf(ctx).load.one(f.one)
-	n.waitForNames(ctx, p.At)
-	for _, a := range p.At {
+	n.waitForNames(ctx, p.ID, p.At)
+	for i, a := range p.At {
 		free := false
 		if n.table.Now {
 			n.mu.Lock()
@@ -657,16 +658,29 @@ func (n *Node) put(ctx context.Context, p mesh.Peer, f *offer) (group string, ke
 			}
 			n.mu.Unlock()
 		}
-		ctx, att, ok := n.mayTry(ctx, a, p.ID, free)
+		attemptCtx, att, ok := n.mayTry(ctx, a, p.ID, free)
 		if !ok {
 			continue
 		}
-		said := purposeOf(ctx)
+		said := purposeOf(attemptCtx)
 		said.room = askSize
 		n.noteFirst("first_offer") // the offer goes out with this call, before the answer comes back
 		pins := n.pinsOf(p.ID, a.Address)
-		got, r, err := n.client.call(withPurpose(ctx, said), a.Address, "/wwap/v1/mesh/put", pins,
+		if a.Binding == onion.GroupName {
+			var current bool
+			if pins, current = n.currentTorPins(p.ID, a.Address); !current {
+				n.cancelAttempt(att)
+				continue
+			}
+		}
+		attemptCtx, cancel := n.torTime(attemptCtx, p.ID, p.At, i)
+		got, r, err := n.client.call(withPurpose(attemptCtx, said), a.Address, "/wwap/v1/mesh/put", pins,
 			obj{"evidence": put.Evidence, "records": list, "objects": []any{}, "receipt": false}, 0)
+		cancel()
+		if skippedTor(err) {
+			n.cancelAttempt(att)
+			continue
+		}
 		if isRefusal(err) {
 			if n.table.Now {
 				if busy, ok := isBusy(err); ok {

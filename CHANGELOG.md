@@ -2,6 +2,7 @@
 
 ## 0.1.2
 
+- **Optional Tor locators.** `tor_socks` enables pinned v3 onion contacts through an operator-provided Tor proxy while HTTPS remains required.
 - **First offer.** A new node offers its first record to the contacts it already has before it looks up the key. Before, the lookup could use up what one action may move, and the offers had to wait for the next turn.
 - **Region of a new node.** The size of the region now follows from all nodes that the new node knows after its first lookup, not only from its few contacts.
 - **After sleep.** A computer that slept and wakes with the same address asks its contacts again at once. Before, this could take up to an hour. Tests cover it with a clock that is moved; nobody has tried it on a computer that really slept.

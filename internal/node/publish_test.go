@@ -466,7 +466,7 @@ func TestBodiesAtTheSameTime(t *testing.T) {
 	mux.HandleFunc("POST /wwap/v1/mesh/put", a.server.put)
 	a.server.http.Handler = mux
 	defer func() { a.server.http.Handler = honest }()
-	plain := &http.Client{Transport: b.client.http("https://"+a.listen, nil).Transport.(*http.Transport).Clone()}
+	plain := &http.Client{Transport: b.client.http(t.Context(), "https://"+a.listen, nil).Transport.(*http.Transport).Clone()}
 	plain.Transport.(*http.Transport).MaxConnsPerHost = 0
 	plain.Transport.(*http.Transport).DialContext = nil
 	send := func(body io.Reader) (int, error) {
