@@ -11,9 +11,10 @@ import (
 // foundable is what a node knows about the copies of one own record. It stays when the node ends (MSH-036), so that a
 // node which starts again does not publish everything again.
 type foundable struct {
-	Keys []foundKey           `json:"keys"`
-	Kept map[string]time.Time `json:"kept,omitempty"`
-	Over []string             `json:"over,omitempty"`
+	NotWanted map[string]time.Time `json:"not_wanted,omitempty"`
+	Keys      []foundKey           `json:"keys"`
+	Kept      map[string]time.Time `json:"kept,omitempty"`
+	Over      []string             `json:"over,omitempty"`
 }
 
 type foundKey struct {
@@ -39,8 +40,10 @@ func setOf(list []string) map[string]bool {
 // findableNow gives this for each record of which a key was looked up. The caller holds mu.
 func (n *Node) findableNow() map[string]foundable {
 	all := map[string]foundable{}
+	now := n.clock.Now()
 	for _, o := range n.records {
-		f := foundable{Kept: maps.Clone(o.kept), Over: namesIn(o.over)}
+		maps.DeleteFunc(o.notWanted, func(_ string, at time.Time) bool { return !mesh.RefusalWait(at, now) })
+		f := foundable{Kept: maps.Clone(o.kept), Over: namesIn(o.over), NotWanted: maps.Clone(o.notWanted)}
 		for _, k := range o.keys {
 			if !k.looked {
 				continue // it was not published since the change, and has its turn at once
@@ -51,7 +54,8 @@ func (n *Node) findableNow() map[string]foundable {
 			}
 			f.Keys = append(f.Keys, x)
 		}
-		if len(f.Keys) > 0 {
+		// A refusal can precede the first lookup or arrive with a packed offer.
+		if len(f.Keys) > 0 || len(f.NotWanted) > 0 {
 			all[o.rec.Digest()] = f
 		}
 	}
@@ -66,6 +70,7 @@ func (n *Node) remember(o *own) {
 	}
 	delete(n.findable, o.rec.Digest())
 	o.over = setOf(f.Over)
+	o.notWanted = f.NotWanted
 	if f.Kept != nil {
 		o.kept = f.Kept
 	}
