@@ -58,6 +58,29 @@ func (n *Node) topicItems(list topicListings, topic string) []any {
 	return items
 }
 
+// A search may reveal that a listing we hold has changed (MSH-006/007).
+// Offer updates through the normal holder checks without collecting new slots.
+func (n *Node) updateKnownListings(a *answer) {
+	var changes []*wwap.Record
+	n.mu.Lock()
+	now := n.clock.Now()
+	for _, r := range a.Records {
+		if r.Type != "wwap.listing" {
+			continue
+		}
+		if mark := n.hold.MarkOf(mesh.SlotOf(r), now); mark != nil {
+			switch mark.Compare(mesh.RevisionOf(r), r.Digest()) {
+			case "newer", "contradiction":
+				changes = append(changes, r)
+			}
+		}
+	}
+	n.mu.Unlock()
+	if len(changes) != 0 {
+		n.offerLocked(changes, a.Evidence, group(a.used, a.ip), nil, now)
+	}
+}
+
 // FindTopic returns verified listings as of the lookup and its coverage (MSH-033, MSH-034).
 func (n *Node) FindTopic(ctx context.Context, topic string) (obj, error) {
 	done, ok := n.enterTask()
@@ -77,6 +100,7 @@ func (n *Node) FindTopic(ctx context.Context, topic string) (obj, error) {
 	var lookup *mesh.Lookup
 	if n.running.Load() {
 		lookup = n.lookup(ctx, key, []string{"wwap.listing"}, mesh.Goal{Wanted: 64}, func(p mesh.Peer, a *answer) (uint64, int, bool) {
+			n.updateKnownListings(a)
 			found := 0
 			for _, r := range a.Records {
 				if r.Type == "wwap.listing" {
