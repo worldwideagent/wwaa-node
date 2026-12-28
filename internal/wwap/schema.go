@@ -167,7 +167,7 @@ var defDoc = sync.OnceValue(func() map[string]string {
 	out := map[string]string{}
 	for doc, defs := range schemaDocs() {
 		for name := range defs {
-			if strings.HasPrefix(name, "wwap.") || strings.HasPrefix(name, "body.") || strings.HasSuffix(name, "/1") {
+			if strings.HasPrefix(name, "wwap.") || strings.HasPrefix(name, "body.") || strings.HasSuffix(name, "/1") || name == "mesh.refusal" {
 				out[name] = doc
 			}
 		}
