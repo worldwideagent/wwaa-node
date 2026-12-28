@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/worldwideagent/wwaa-node/internal/mesh"
+	"github.com/worldwideagent/wwaa-node/internal/onion"
 	"github.com/worldwideagent/wwaa-node/internal/wwap"
 )
 
@@ -43,6 +44,7 @@ type Client struct {
 	n     *Counters
 	node  *Node
 	peaks *peaks
+	tor   *onion.Dialer
 	// opening counts one attempt. The caller calls the result when the connection is there, or not.
 	opening func(ctx context.Context, ip netip.Addr, waited time.Duration) (ended func())
 	mu      sync.Mutex
@@ -313,8 +315,13 @@ func (c *Client) address() netip.Addr {
 
 // http returns a client for one address and one set of pins. Connections are
 // never shared between different pins, so a pin is checked before anything is sent.
-func (c *Client) http(base string, pins []string) *http.Client {
+func (c *Client) http(ctx context.Context, base string, pins []string) *http.Client {
+	_, parseErr := onion.Parse(base)
+	tor := c.tor != nil && purposeOf(ctx).tor && parseErr == nil
 	key := base + " " + strings.Join(pins, " ")
+	if tor {
+		key += " tor"
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if p := c.pool[key]; p != nil {
@@ -338,8 +345,14 @@ func (c *Client) http(base string, pins []string) *http.Client {
 		c.pool[oldest].c.CloseIdleConnections()
 		delete(c.pool, oldest)
 	}
-	t := &http.Transport{DialContext: c.dial, MaxConnsPerHost: 4, MaxIdleConnsPerHost: 1, IdleConnTimeout: idle,
-		TLSHandshakeTimeout: silence, DisableCompression: true, ForceAttemptHTTP2: true, MaxResponseHeaderBytes: 32768,
+	dialContext := c.dial
+	handshakeTimeout := silence
+	if tor {
+		dialContext = func(ctx context.Context, _, _ string) (net.Conn, error) { return c.dialTor(ctx, base) }
+		handshakeTimeout = onion.IdleTimeout
+	}
+	t := &http.Transport{DialContext: dialContext, MaxConnsPerHost: 4, MaxIdleConnsPerHost: 1, IdleConnTimeout: idle,
+		TLSHandshakeTimeout: handshakeTimeout, DisableCompression: true, ForceAttemptHTTP2: true, MaxResponseHeaderBytes: 32768,
 		TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS13, InsecureSkipVerify: true, // names and issuers say nothing here (MSH-009)
 			VerifyConnection: func(s tls.ConnectionState) error {
 				if len(pins) == 0 {
@@ -363,6 +376,11 @@ func (c *Client) do(ctx context.Context, method, base, path string, pins []strin
 	if u, err := url.Parse(base); err != nil || u.Scheme != "https" || u.RawQuery != "" || u.User != nil {
 		return nil, errors.New("not an https locator")
 	}
+	_, torErr := onion.Parse(base)
+	said := purposeOf(ctx)
+	tor := c.tor != nil && said.tor && torErr == nil
+	said.tor = tor
+	ctx = withPurpose(ctx, said)
 	ctx, cancel := context.WithTimeout(ctx, attempt)
 	defer cancel()
 	if slotOf(ctx) == nil {
@@ -372,13 +390,22 @@ func (c *Client) do(ctx context.Context, method, base, path string, pins []strin
 	}
 	ctx, early, done := watchLine(ctx)
 	defer done()
-	quiet := time.AfterFunc(silence+wait, func() { early(); cancel() })
+	lineSilence := silence
+	if tor {
+		lineSilence = onion.IdleTimeout
+		ctx = onion.WithWait(ctx, wait)
+	}
+	quiet := time.AfterFunc(lineSilence+wait, func() { early(); cancel() })
 	defer quiet.Stop()
 	out, load, room := &reply{}, purposeOf(ctx).load, purposeOf(ctx).room
 	load.add(len(body))
 	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: func(i httptrace.GotConnInfo) {
-		if ap, err := netip.ParseAddrPort(i.Conn.RemoteAddr().String()); err == nil {
-			out.ip = ap.Addr().Unmap()
+		if tor {
+			quiet.Reset(lineSilence + wait)
+		} else {
+			if ap, err := netip.ParseAddrPort(i.Conn.RemoteAddr().String()); err == nil {
+				out.ip = ap.Addr().Unmap()
+			}
 		}
 	}})
 	r, err := http.NewRequestWithContext(ctx, method, base+path, bytes.NewReader(body))
@@ -389,7 +416,7 @@ func (c *Client) do(ctx context.Context, method, base, path string, pins []strin
 		r.Header.Set("Content-Type", "application/json")
 	}
 	c.n.MsgsOut.Add(1)
-	resp, err := c.http(base, pins).Do(r)
+	resp, err := c.http(ctx, base, pins).Do(r)
 	if err != nil {
 		return nil, err
 	}
@@ -403,7 +430,7 @@ func (c *Client) do(ctx context.Context, method, base, path string, pins []strin
 	if room > 0 && load.left() < math.MaxInt64 {
 		part = part[:4096] // so that little is read above the limit
 	}
-	more := silence
+	more := lineSilence
 	if c.now {
 		more += wait
 	}
@@ -490,7 +517,7 @@ func isRefusal(err error) bool { var r *refusal; return errors.As(err, &r) }
 func (c *Client) fresh() *Client {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return &Client{local: c.local, mesh: c.mesh, n: c.n, node: c.node, peaks: c.peaks, opening: c.opening, places: c.places, yield: c.yield, now: c.now, speed: c.speed, pool: map[string]*pooled{}}
+	return &Client{local: c.local, mesh: c.mesh, n: c.n, node: c.node, peaks: c.peaks, tor: c.tor, opening: c.opening, places: c.places, yield: c.yield, now: c.now, speed: c.speed, pool: map[string]*pooled{}}
 }
 
 func (c *Client) close() {

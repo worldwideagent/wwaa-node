@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"time"
@@ -125,7 +126,7 @@ func (n *Node) status() obj {
 		if i.Up && c.Live(now) {
 			up = "up"
 		}
-		peers = append(peers, obj{"name": i.Name, "id": c.ID, "addr": trimScheme(c.Used.Address), "state": up, "transport": "https",
+		peers = append(peers, obj{"name": i.Name, "id": c.ID, "addr": trimScheme(c.Used.Address), "state": up, "transport": c.Used.Binding,
 			"since": i.Since.Format("2006-01-02T15:04:05.000Z"), "region": c.Region, "sources": append([]string{}, c.Sources...), "sources_n": len(c.Sources)})
 	}
 	state, reasons := n.state(now)
@@ -308,8 +309,12 @@ func (n *Node) card(now time.Time) obj {
 	peers := []any{}
 	if n.cfg.Real {
 		at := []any{}
-		for _, address := range n.cfg.Addresses[:min(4, len(n.cfg.Addresses))] {
-			at = append(at, obj{"binding": "https", "address": address})
+		addresses := slices.Clone(n.cfg.Addresses)
+		if i := slices.IndexFunc(addresses, func(a string) bool { return n.addressBinding(a) == "https" }); i > 0 {
+			addresses[0], addresses[i] = addresses[i], addresses[0]
+		}
+		for _, address := range addresses[:min(4, len(addresses))] {
+			at = append(at, obj{"binding": n.addressBinding(address), "address": address})
 		}
 		if len(at) > 0 {
 			peers = append(peers, obj{"id": n.self.ID, "at": at})

@@ -401,7 +401,7 @@ func (n *Node) askedDone(a mesh.Address, err error) {
 func (n *Node) reach(ctx context.Context, r *wwap.Record, via string) hit {
 	at, pins := locators(r)
 	id, last := r.Str("issuer"), errNoAddress
-	n.waitForNames(ctx, at)
+	n.waitForNames(ctx, id, at)
 	for _, a := range at {
 		if len(pins[a.Address]) == 0 {
 			continue
@@ -411,8 +411,13 @@ func (n *Node) reach(ctx context.Context, r *wwap.Record, via string) hit {
 			continue
 		}
 		got, err := n.askAt(ctx, a, pins[a.Address], id, question{limit: 1}, true)
-		n.askedDone(a, err)
 		if err != nil {
+			if skippedTor(err) {
+				n.cancelAttempt(att)
+				last = err
+				continue
+			}
+			n.askedDone(a, err)
 			if n.table.Now {
 				if busy, ok := isBusy(err); ok {
 					n.busyAttempt(att, retrySeconds(busy))
@@ -425,6 +430,7 @@ func (n *Node) reach(ctx context.Context, r *wwap.Record, via string) hit {
 			last = err
 			continue
 		}
+		n.askedDone(a, nil)
 		n.answered(att, id)
 		n.mu.Lock()
 		known := n.table.Get(id) != nil

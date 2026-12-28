@@ -87,7 +87,7 @@ func TestIdleTimeFollowsTheSpeed(t *testing.T) {
 		}
 		c.speed = speed
 		for _, k := range []*Client{c, c.fresh()} {
-			if got := k.http("https://192.0.2.1:7000", nil).Transport.(*http.Transport).IdleConnTimeout; got != want {
+			if got := k.http(context.Background(), "https://192.0.2.1:7000", nil).Transport.(*http.Transport).IdleConnTimeout; got != want {
 				t.Fatalf("speed %v: %v, want %v", speed, got, want)
 			}
 		}

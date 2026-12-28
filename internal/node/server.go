@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/worldwideagent/wwaa-node/internal/mesh"
+	"github.com/worldwideagent/wwaa-node/internal/onion"
 	"github.com/worldwideagent/wwaa-node/internal/wwap"
 )
 
@@ -157,12 +158,16 @@ func (p *placed) Close() error { defer p.once.Do(p.free); return p.counted.Close
 
 // ---- limits for each address and address group ----
 
-func remote(r *http.Request) (address, group string) {
+func (s *server) remote(r *http.Request) (address, group string) {
 	ap, err := netip.ParseAddrPort(r.RemoteAddr)
 	if err != nil {
 		return "?", "?"
 	}
-	return mesh.HostKey(ap.Addr()), mesh.Group("https", "", ap.Addr())
+	group = mesh.Group("https", "", ap.Addr())
+	if ap.Addr().IsLoopback() && slices.ContainsFunc(s.n.cfg.Addresses, func(a string) bool { return s.n.addressBinding(a) == onion.GroupName }) {
+		return r.RemoteAddr, group
+	}
+	return mesh.HostKey(ap.Addr()), group
 }
 
 // take uses one place of the address and of its group, or says BUSY.
@@ -213,7 +218,7 @@ func (s *server) read(w http.ResponseWriter, r *http.Request, most int64) ([]byt
 	body := http.MaxBytesReader(w, r.Body, most)
 	b, err := io.ReadAll(io.LimitReader(body, smallBody))
 	if err == nil && len(b) == smallBody {
-		address, group := remote(r)
+		address, group := s.remote(r)
 		if !s.enterBody(r.Context(), address, group) {
 			return nil, s.busy()
 		}
@@ -317,7 +322,7 @@ func (s *server) answerFind(w http.ResponseWriter, r *http.Request) (obj, error)
 	if err != nil {
 		return nil, err
 	}
-	address, group := remote(r)
+	address, group := s.remote(r)
 	if err := s.take("find", address, group, n.cfg.Rate); err != nil {
 		return nil, err
 	}
@@ -504,6 +509,9 @@ func waitGroup(address string) string {
 	if ip, err := netip.ParseAddr(address); err == nil {
 		return mesh.Group("https", "", ip)
 	}
+	if ap, err := netip.ParseAddrPort(address); err == nil {
+		return mesh.Group("https", "", ap.Addr())
+	}
 	return "?"
 }
 
@@ -536,7 +544,7 @@ func (s *server) leave(address string) {
 func (s *server) get(w http.ResponseWriter, r *http.Request) {
 	s.n.count.MsgsIn.Add(1)
 	s.n.count.Gets.Add(1)
-	address, group := remote(r)
+	address, group := s.remote(r)
 	if err := s.take("get", address, group, s.n.cfg.Rate); err != nil {
 		refuse(w, err)
 		return
@@ -570,7 +578,7 @@ func (s *server) answerPut(w http.ResponseWriter, r *http.Request) (obj, error) 
 	if err != nil {
 		return nil, err
 	}
-	address, group := remote(r)
+	address, group := s.remote(r)
 	if err := s.take("put", address, group, s.n.cfg.Rate); err != nil {
 		return nil, err
 	}
@@ -625,7 +633,7 @@ func (n *Node) get(ctx context.Context, p mesh.Peer, name string) ([]byte, error
 	if n.waits(p.ID) {
 		return nil, errWaiting
 	}
-	for _, a := range p.At {
+	for i, a := range p.At {
 		free := false
 		if n.table.Now {
 			n.mu.Lock()
@@ -634,15 +642,24 @@ func (n *Node) get(ctx context.Context, p mesh.Peer, name string) ([]byte, error
 			}
 			n.mu.Unlock()
 		}
-		ctx, att, ok := n.mayTry(ctx, a, p.ID, free)
+		attemptCtx, att, ok := n.mayTry(ctx, a, p.ID, free)
 		if !ok {
 			continue
 		}
-		said := purposeOf(ctx)
+		said := purposeOf(attemptCtx)
 		said.room = wwap.PieceBytes
-		ctx = withPurpose(ctx, said)
+		attemptCtx = withPurpose(attemptCtx, said)
 		pins := n.pinsOf(p.ID, a.Address)
-		r, err := n.client.do(ctx, http.MethodGet, a.Address, "/wwap/v1/mesh/objects/"+algorithm+"/"+hex, pins, nil, 0)
+		if a.Binding == onion.GroupName {
+			var current bool
+			if pins, current = n.currentTorPins(p.ID, a.Address); !current {
+				n.cancelAttempt(att)
+				continue
+			}
+		}
+		attemptCtx, cancel := n.torTime(attemptCtx, p.ID, p.At, i)
+		r, err := n.client.do(attemptCtx, http.MethodGet, a.Address, "/wwap/v1/mesh/objects/"+algorithm+"/"+hex, pins, nil, 0)
+		cancel()
 		if err == nil && r.status == http.StatusOK {
 			if n.table.Now {
 				n.replied(att, p.ID, pins, nil)
@@ -651,6 +668,10 @@ func (n *Node) get(ctx context.Context, p mesh.Peer, name string) ([]byte, error
 			}
 			purposeOf(ctx).load.one(len(r.body))
 			return r.body, nil
+		}
+		if skippedTor(err) {
+			n.cancelAttempt(att)
+			continue
 		}
 		if err == nil {
 			var v any

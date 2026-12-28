@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/worldwideagent/wwaa-node/internal/mesh"
+	"github.com/worldwideagent/wwaa-node/internal/onion"
 	"github.com/worldwideagent/wwaa-node/internal/wwap"
 )
 
@@ -204,6 +205,7 @@ type line struct {
 	peaks     *peaks
 	slot      *dialSlot
 	closeSlot bool
+	tor       bool
 	mu        sync.Mutex
 	last      time.Time // the last byte of the other side, or the start of the wait
 	bytes     int64
@@ -211,7 +213,13 @@ type line struct {
 }
 
 func (l *line) Read(b []byte) (int, error) {
-	k, err := l.counted.Read(b)
+	wait := silence + 50*time.Second
+	if l.tor {
+		wait = onion.IdleTimeout + 50*time.Second
+	}
+	_ = l.Conn.SetReadDeadline(time.Now().Add(wait))
+	k, err := l.Conn.Read(b)
+	l.n.BytesIn.Add(int64(k))
 	if k > 0 {
 		l.slot.onByte()
 		l.mu.Lock()
@@ -219,6 +227,17 @@ func (l *line) Read(b []byte) (int, error) {
 		l.bytes += int64(k)
 		l.mu.Unlock()
 	}
+	return k, err
+}
+
+func (l *line) Write(b []byte) (int, error) {
+	wait := silence
+	if l.tor {
+		wait = onion.IdleTimeout
+	}
+	_ = l.Conn.SetWriteDeadline(time.Now().Add(wait))
+	k, err := l.Conn.Write(b)
+	l.n.BytesOut.Add(int64(k))
 	return k, err
 }
 
@@ -260,10 +279,14 @@ func (l *line) done() {
 
 // early writes that this node ends a wait although bytes came a moment ago.
 func (l *line) early(what string) {
+	limit := silence
+	if l.tor {
+		limit = onion.IdleTimeout
+	}
 	l.mu.Lock()
 	since, some := time.Since(l.last), l.bytes > 0 && l.open > 0
 	l.mu.Unlock()
-	if some && since < silence-50*time.Millisecond {
+	if some && since < limit-50*time.Millisecond {
 		l.peaks.note("ended_early", obj{"address": l.RemoteAddr().String(), "what": what, "silent_ms": since.Milliseconds()})
 	}
 }
@@ -279,7 +302,7 @@ type lineKey struct{}
 
 // lineTo notes a new connection for the question that opened it. The handshake is the first wait.
 func (c *Client) lineTo(ctx context.Context, k net.Conn, slot *dialSlot, closeSlot bool) net.Conn {
-	l := &line{counted: counted{k, c.n}, peaks: c.peaks, slot: slot, closeSlot: closeSlot, last: time.Now(), open: 1}
+	l := &line{counted: counted{k, c.n}, peaks: c.peaks, slot: slot, closeSlot: closeSlot, tor: purposeOf(ctx).tor, last: time.Now(), open: 1}
 	if p, _ := ctx.Value(lineKey{}).(*atomic.Pointer[line]); p != nil {
 		p.Store(l)
 		return l

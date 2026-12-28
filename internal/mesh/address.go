@@ -50,6 +50,9 @@ func HostOf(binding, address string) string {
 // Group is the address group of section 2. used is the address to which a
 // connection went, and the zero value for a node that was only named.
 func Group(binding, address string, used netip.Addr) string {
+	if binding == "tor" {
+		return "tor"
+	}
 	host := HostOf(binding, address)
 	if used.IsValid() && binding != "mailbox" && binding != "bpv7" {
 		return groupOf(used)

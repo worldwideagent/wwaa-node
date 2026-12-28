@@ -16,7 +16,10 @@ import (
 // purpose says for what and by whose wish a connection is opened. It travels in the context, so that the event of
 // an attempt can name it.
 type purpose struct {
-	why, by string     // by: timer, person, hand or card
+	why, by string // by: timer, person, hand or card
+	node    string // expected identity for a current-record transport check
+	host    string // non-IP host key of an onion service
+	tor     bool
 	ip      netip.Addr // the address behind the name in the locator that is used now
 	allowed *allowed   // the permission for one attempt
 	load    *load      // of the background action, or nil
@@ -57,11 +60,14 @@ const hostLogs = 8192 // hosts that are remembered for the events
 
 // opening counts and writes one connection attempt (MSH-028), and the first one after the start.
 func (n *Node) opening(ctx context.Context, ip netip.Addr, waited time.Duration) (ended func()) {
-	host := mesh.HostKey(ip)
-	if n.table != nil && n.table.Now {
-		host = mesh.HostSpan(ip)
-	}
 	p, open := purposeOf(ctx), n.open.Add(1)
+	host := p.host
+	if host == "" {
+		host = mesh.HostKey(ip)
+		if n.table != nil && n.table.Now {
+			host = mesh.HostSpan(ip)
+		}
+	}
 	if p.by == "" {
 		p.by = "timer" // everything that the node does by itself
 	}
