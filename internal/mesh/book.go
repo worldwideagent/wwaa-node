@@ -7,23 +7,30 @@ import (
 )
 
 // BookPaper is one public record of a book: a wwap.book, wwap.book-consent,
-// wwap.turn, wwap.checkpoint or wwap.cosign. The holder has verified its signature, and
-// a consent only with identity keys (LDG-020).
+// wwap.turn, wwap.checkpoint or wwap.cosign. The caller checks the record
+// and signing authority first, including the identity keys of LDG-020
+// and LDG-061 or the lighter rule of LDG-059.
 type BookPaper struct {
-	Type     string
-	Name     string
-	Signer   string
-	Book     string   // the book that it names, "" in the first wwap.book
-	Term     uint64   // not in a consent
-	Epoch    uint64   // checkpoint and turn
-	Previous string   // wwap.book: the record of the term before
-	Of       string   // consent: the wwap.book record that it accepts
-	Writers  []string // wwap.book
-	Members  []string // wwap.book
-	Keeper   string   // wwap.book: keeper of the older ledger, when carried is set
-	Quorum   int      // wwap.book
-	Subject  string   // cosign: the record that the statement is about
-	Kind     string   // cosign: which statement
+	Type          string
+	Name          string
+	Signer        string
+	Book          string   // the book that it names, "" in the first wwap.book
+	Term          uint64   // not in a consent
+	Epoch         uint64   // checkpoint, turn or statement round
+	Previous      string   // wwap.book: the record of the term before
+	Of            string   // consent: the wwap.book record that it accepts
+	Writers       []string // wwap.book
+	Standby       []string
+	StandbyQuorum int
+	Rescue        *BookRescue
+	fixed         string   // the settings that a promotion must preserve
+	Members       []string // wwap.book
+	Keeper        string   // wwap.book: keeper of the older ledger, when carried is set
+	Quorum        int      // wwap.book
+	Subject       string   // cosign: the record that the statement is about
+	Kind          string   // cosign: which statement
+	Size          uint64   // history named by a cosign
+	Root          string
 }
 
 // takesPart: the signer is a writer or member in this wwap.book record.
@@ -139,6 +146,9 @@ func (s *Shelf) admitTerm(p *BookPaper, with []*BookPaper) error {
 		}
 	}
 	consents[p.Signer] = true // the issuer agrees by its signature (LDG-001)
+	if p.Rescue != nil {
+		return p.checkRescue(before, consents, with)
+	}
 	present := 0
 	for _, id := range before.Members {
 		if consents[id] {
@@ -148,9 +158,13 @@ func (s *Shelf) admitTerm(p *BookPaper, with []*BookPaper) error {
 	if present < before.Quorum { // LDG-020, point 2
 		return missingPaper("the consents of enough present members")
 	}
-	for _, id := range slices.Concat(p.Writers, p.Members) {
-		if !consents[id] { // also one who takes part already (LDG-001)
-			return missingPaper("the consent of a writer or member of the new term")
+	required := p.participants()
+	if promoted := p.promotion(before); promoted != "" {
+		required = []string{promoted}
+	}
+	for _, id := range required {
+		if !consents[id] {
+			return missingPaper("the consent of a participant in the new term")
 		}
 	}
 	return nil
@@ -168,7 +182,7 @@ func (s *Shelf) admitConsent(p *BookPaper) error {
 	if before != nil && before.Type != "wwap.book" {
 		before = nil
 	}
-	if book.takesPart(p.Signer) || book.Keeper == p.Signer && book.Keeper != "" || before != nil && slices.Contains(before.Members, p.Signer) {
+	if book.takesPart(p.Signer) || slices.Contains(book.Standby, p.Signer) || book.Keeper == p.Signer && book.Keeper != "" || before != nil && slices.Contains(before.Members, p.Signer) {
 		return nil
 	}
 	return carryErr(wwap.NotAuthorized, "the signer has no part in this term or the one before")
@@ -184,17 +198,20 @@ func (s *Shelf) admitStatement(p *BookPaper) error {
 			continue
 		}
 		listed = true
+		allowed := b.Writers
 		if p.Type == "wwap.cosign" {
-			part = part || slices.Contains(b.Members, p.Signer)
-		} else {
-			part = part || slices.Contains(b.Writers, p.Signer)
+			allowed = b.Members
+			if p.Kind == "rescue" || p.Kind == "rescue-seen" {
+				allowed = b.Standby
+			}
 		}
+		part = part || slices.Contains(allowed, p.Signer)
 	}
 	if !listed {
 		return missingPaper("the book record of this term")
 	}
 	if !part {
-		return carryErr(wwap.NotAuthorized, "the signer is no writer or member in this term")
+		return carryErr(wwap.NotAuthorized, "the signer has no such role in this term")
 	}
 	return nil
 }
@@ -272,8 +289,20 @@ func PaperOf(r map[string]any) (*BookPaper, error) {
 	if p.Type == "wwap.book" && (q < 1 || q > int64(len(p.Members)) || repeats(p.Members)) {
 		return nil, carryErr(wwap.Malformed, "a quorum of %d among %d members", q, len(p.Members))
 	}
+	if p.Type == "wwap.book" {
+		if err := p.readSettings(r); err != nil {
+			return nil, err
+		}
+	}
 	if p.Type != "wwap.book-consent" {
 		p.Term, err = counterOf(r["term"])
+	}
+	if err == nil && p.Type == "wwap.cosign" && (p.Kind == "stop" || p.Kind == "rescue" || p.Kind == "rescue-seen") {
+		p.Size, err = counterOf(r["size"])
+		p.Root, _ = r["root"].(string)
+		if err == nil {
+			p.Epoch, err = counterOf(r["epoch"])
+		}
 	}
 	if err == nil && (p.Type == "wwap.turn" || p.Type == "wwap.checkpoint") {
 		p.Epoch, err = counterOf(r["epoch"])

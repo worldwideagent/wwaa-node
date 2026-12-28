@@ -394,7 +394,11 @@ func carryBook(t *testing.T, file, c carryCase) {
 		}
 		return p
 	}
-	s := &Shelf{Book: paper("book").Name, Terms: map[string]*BookPaper{}}
+	first := c["of"]
+	if first == nil {
+		first = "book"
+	}
+	s := &Shelf{Book: paper(first).Name, Terms: map[string]*BookPaper{}}
 	for _, x := range c["listed"].([]any) {
 		p := paper(x)
 		s.Terms[p.Name] = p
@@ -414,8 +418,11 @@ func carryBook(t *testing.T, file, c carryCase) {
 		}
 	}
 	var with []*BookPaper
-	for _, x := range c["consents"].([]any) {
-		with = append(with, paper(x))
+	for _, key := range []string{"consents", "statements"} {
+		list, _ := c[key].([]any)
+		for _, x := range list {
+			with = append(with, paper(x))
+		}
 	}
 	err := s.Admit(paper(c["record"]), with)
 	carrySame(t, "book", c["expect"], carryErrorOr(err, map[string]any{"accepted": true}))
