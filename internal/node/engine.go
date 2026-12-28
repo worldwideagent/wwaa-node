@@ -823,10 +823,17 @@ func (n *Node) actCopy(ctx context.Context, from string) {
 			if !load.whole(next.Size + 1024) { // with the question and the head of the answer
 				break
 			}
+			// The page cursor already includes this name. Keep it through a
+			// restart or a lost reply until the contact has given an answer.
+			got, retry := n.fetch(ctx, p, next.Name)
+			if retry {
+				silent = true
+				break
+			}
+			kept += got
 			n.mu.Lock()
 			state.Missing = state.Missing[1:]
 			n.mu.Unlock()
-			kept += n.fetch(ctx, p, next.Name)
 			continue
 		}
 		if i == len(order) {
@@ -902,19 +909,20 @@ func (n *Node) fullLocked(now time.Time) bool {
 }
 
 // fetch gets a listed record that did not fit into an answer, by name.
-func (n *Node) fetch(ctx context.Context, p mesh.Peer, name string) (kept int) {
+func (n *Node) fetch(ctx context.Context, p mesh.Peer, name string) (kept int, retry bool) {
 	b, err := n.get(ctx, p, name)
 	if err != nil {
-		return 0
+		_, busy := isBusy(err)
+		return 0, busy || !isRefusal(err)
 	}
 	r, err := foreignRecord(n, "fetch/parse", "fetched", b, "")
 	if err != nil {
-		return 0
+		return 0, false
 	}
 	n.mu.Lock()
 	sources, now := n.table.Sources(p.ID), n.clock.Now()
 	n.mu.Unlock()
-	return n.offerLocked([]*wwap.Record{r}, emptyEvidence(), "fetched", sources, now)
+	return n.offerLocked([]*wwap.Record{r}, emptyEvidence(), "fetched", sources, now), false
 }
 
 // checking is the check of one N(i), which can take more than one action (MSH-036).

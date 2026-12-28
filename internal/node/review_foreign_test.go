@@ -172,7 +172,7 @@ func TestReviewPanicPlaceOutcomes(t *testing.T) {
 	n.client.mu.Unlock()
 	peer := mesh.Peer{ID: other.self.ID, At: []mesh.Address{{Binding: "https", Address: base}}}
 	withPanic("fetch/parse", func() {
-		if kept := n.fetch(as(context.Background(), "test", "test"), peer, newer.Digest()); kept != 0 {
+		if kept, _ := n.fetch(as(context.Background(), "test", "test"), peer, newer.Digest()); kept != 0 {
 			t.Fatalf("fetch/parse returned kept=%d on panic", kept)
 		}
 	})
