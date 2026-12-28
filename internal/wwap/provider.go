@@ -93,10 +93,42 @@ func (o *Operation) exposure() Exposure {
 	return e
 }
 
+// A signed record keeps the same integer representation on both sides of a
+// restart. encoding/json otherwise reads interface-valued numbers as float64.
+type journalRecord map[string]any
+
+func (r *journalRecord) UnmarshalJSON(data []byte) error {
+	v, err := ParseStrict(data)
+	if err != nil {
+		return err
+	}
+	m, ok := v.(map[string]any)
+	if !ok && v != nil {
+		return fmt.Errorf("journal: expected an object or null")
+	}
+	*r = m
+	return nil
+}
+
+func (op *Operation) UnmarshalJSON(data []byte) error {
+	type plain Operation
+	row := struct {
+		*plain
+		Answer, Receipt journalRecord
+	}{plain: (*plain)(op)}
+	if err := json.Unmarshal(data, &row); err != nil {
+		return err
+	}
+	op.Answer, op.Receipt = row.Answer, row.Receipt
+	return nil
+}
+
 type journalEntry struct {
-	Op    *Operation `json:",omitempty"`
-	Nonce string     `json:",omitempty"`
-	Until time.Time  `json:",omitzero"`
+	Quote      journalRecord `json:",omitempty"`
+	Acceptance journalRecord `json:",omitempty"`
+	Op         *Operation    `json:",omitempty"`
+	Nonce      string        `json:",omitempty"`
+	Until      time.Time     `json:",omitzero"`
 }
 
 // SignFunc signs the record of a provider. It fills "signatures".
@@ -127,26 +159,33 @@ type Provider struct {
 	// Announced is the issued_at of the manifest that says that records were lost.
 	Announced time.Time
 	// Stopped is set when the clock cannot be kept within 300 seconds, WIR-009.
-	Stopped bool
-	quotes  map[string]*Record
-	ops     map[string]*Operation
-	nonces  map[string]time.Time
+	Stopped     bool
+	quotes      map[string]*Record
+	acceptances map[string]*Record
+	ops         map[string]*Operation
+	nonces      map[string]time.Time
 }
 
 // ErrTransition is a fault of the provider's own software.
 var ErrTransition = fail(BindingMismatch, "the state cannot change in that way")
 
 func NewProvider(identity string, s *Store, j Journal, now func() time.Time) *Provider {
-	return &Provider{Identity: identity, Store: s, Journal: j, Now: now, quotes: map[string]*Record{}, ops: map[string]*Operation{}, nonces: map[string]time.Time{}}
+	return &Provider{Identity: identity, Store: s, Journal: j, Now: now, quotes: map[string]*Record{},
+		acceptances: map[string]*Record{}, ops: map[string]*Operation{}, nonces: map[string]time.Time{}}
 }
 
-// Replay loads the decisions of an earlier run.
+// Replay loads a journal before serving any requests. Older journals have
+// decisions and nonces but no signed papers. Do not invent missing records.
 func (p *Provider) Replay(path string) error {
 	f, err := os.Open(path)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	quotes, acceptances := maps.Clone(p.quotes), maps.Clone(p.acceptances)
+	ops, nonces := maps.Clone(p.ops), maps.Clone(p.nonces)
 	sc := bufio.NewScanner(f)
 	sc.Buffer(nil, 1<<26)
 	for sc.Scan() {
@@ -154,14 +193,43 @@ func (p *Provider) Replay(path string) error {
 		if err := json.Unmarshal(sc.Bytes(), &e); err != nil {
 			return fmt.Errorf("journal: %w", err)
 		}
+		if e.Quote != nil {
+			q, err := CheckRecord(map[string]any(e.Quote), "wwap.quote")
+			if err != nil {
+				return fmt.Errorf("journal: %w", err)
+			}
+			if q.Str("issuer") != p.Identity {
+				return fmt.Errorf("journal: quote belongs to a different provider")
+			}
+			quotes[q.digest] = q
+		}
+		if e.Acceptance != nil {
+			a, err := CheckRecord(map[string]any(e.Acceptance), "wwap.acceptance")
+			if err != nil {
+				return fmt.Errorf("journal: %w", err)
+			}
+			op := e.Op
+			if op == nil || a.digest != op.AcceptanceDigest || a.Str("audience") != p.Identity ||
+				a.Str("caller") != op.Caller || a.Str("operation_key") != op.Key || a.Str("quote_digest") != op.QuoteDigest {
+				return fmt.Errorf("journal: acceptance does not match the recorded decision")
+			}
+			acceptances[a.digest] = a
+		}
 		if e.Op != nil {
-			p.ops[scope(e.Op.Caller, e.Op.Key)] = e.Op
+			if e.Op.Provider != p.Identity {
+				return fmt.Errorf("journal: decision belongs to a different provider")
+			}
+			ops[scope(e.Op.Caller, e.Op.Key)] = e.Op
 		}
 		if e.Nonce != "" {
-			p.nonces[e.Nonce] = e.Until
+			nonces[e.Nonce] = e.Until
 		}
 	}
-	return sc.Err()
+	if err := sc.Err(); err != nil {
+		return err
+	}
+	p.quotes, p.acceptances, p.ops, p.nonces = quotes, acceptances, ops, nonces
+	return nil
 }
 
 // AddQuote keeps a quote that this provider signed until it expires, WIR-029.
@@ -171,6 +239,9 @@ func (p *Provider) AddQuote(q *Record) error {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if err := p.Journal.Append(journalEntry{Quote: q.Obj}); err != nil {
+		return err
+	}
 	p.quotes[q.digest] = q
 	return nil
 }
@@ -183,7 +254,9 @@ func newID() string {
 	return base64.RawURLEncoding.EncodeToString(b)
 }
 
-func (p *Provider) put(op Operation, now time.Time) (*Operation, error) {
+// put saves the original signed acceptance with the first decision. Later
+// revisions of the operation refer to that same paper by digest.
+func (p *Provider) put(op Operation, now time.Time, acceptance *Record) (*Operation, error) {
 	op.Revision++
 	op.RecordedAt = FormatInstant(now)
 	if op.State == "accepted" && op.FirstAccepted == "" {
@@ -195,8 +268,15 @@ func (p *Provider) put(op Operation, now time.Time) (*Operation, error) {
 	if op.NoStore {
 		return &op, nil
 	}
-	if err := p.Journal.Append(journalEntry{Op: &op}); err != nil {
+	entry := journalEntry{Op: &op}
+	if acceptance != nil {
+		entry.Acceptance = acceptance.Obj
+	}
+	if err := p.Journal.Append(entry); err != nil {
 		return nil, err
+	}
+	if acceptance != nil {
+		p.acceptances[acceptance.digest] = acceptance
 	}
 	p.ops[scope(op.Caller, op.Key)] = &op
 	return &op, nil
@@ -392,7 +472,7 @@ func (p *Provider) Accept(a *Record, ev *Evidence) (*Operation, error) {
 			return nil, fail(FundsNotAvailable, "the balance does not cover the price")
 		}
 	}
-	return p.put(n, now)
+	return p.put(n, now, a)
 }
 
 // free is what the caller owns here and is not set aside, one entry for each asset.
@@ -442,7 +522,7 @@ func (p *Provider) Decline(a *Record) (*Operation, error) {
 		return op, nil
 	}
 	return p.put(Operation{Provider: p.Identity, Caller: a.Str("caller"), Key: a.Str("operation_key"), ID: newID(), AcceptanceDigest: a.digest,
-		QuoteDigest: q.digest, State: "refused", Code: "NO_CAPACITY"}, p.Now())
+		QuoteDigest: q.digest, State: "refused", Code: "NO_CAPACITY"}, p.Now(), a)
 }
 
 // fresh is the rule of WIR-038 for nonce and issued_at. It is called after the
@@ -520,6 +600,9 @@ func (p *Provider) Lookup(l *Record, ev *Evidence) (*Reply, error) {
 	if q := p.quotes[op.QuoteDigest]; q != nil {
 		r.Papers = append(r.Papers, q) // WIR-038: the papers of the operation
 	}
+	if a := p.acceptances[op.AcceptanceDigest]; a != nil {
+		r.Papers = append(r.Papers, a)
+	}
 	if !p.retained(op, now) {
 		r.Content = nil
 	}
@@ -563,7 +646,7 @@ func (p *Provider) overdue(op *Operation, now time.Time) (*Operation, error) {
 	} else if num(op.Price).Sign() > 0 && (op.receipt() == nil || op.stillChargeable().Sign() != 0) {
 		n.State = "unknown" // until the receipt with still_chargeable zero exists
 	}
-	return p.put(n, now)
+	return p.put(n, now, nil)
 }
 
 // CloseOperation is WIR-040. A close of any age is acted on.
@@ -604,7 +687,7 @@ func (p *Provider) CloseOperation(c *Record, ev *Evidence) (*Reply, error) {
 		open = open || q.Str("caller") == c.Str("caller") && now.Before(q.Time("expires_at"))
 	}
 	op, err := p.put(Operation{Provider: p.Identity, Caller: c.Str("caller"), Key: c.Str("operation_key"), ID: newID(),
-		AcceptanceDigest: c.Str("acceptance_digest"), State: "refused", Code: "CLOSED_BY_CALLER", NoStore: !open}, now)
+		AcceptanceDigest: c.Str("acceptance_digest"), State: "refused", Code: "CLOSED_BY_CALLER", NoStore: !open}, now, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -753,7 +836,7 @@ func (p *Provider) Finish(caller, key string, res Result) (*Operation, error) {
 			return nil, fail(BindingMismatch, "the receipt charges more than the answer asks for")
 		}
 	}
-	return p.put(n, now)
+	return p.put(n, now, nil)
 }
 
 func orNull(s string) any {
