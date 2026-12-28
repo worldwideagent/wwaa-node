@@ -3,8 +3,12 @@ package wwap
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -55,20 +59,60 @@ func (p *party) evidence() M {
 	return M{"identity_records": []any{p.id.Obj}, "delegations": []any{p.del.Obj}, "revocations": []any{}}
 }
 
-// TestExchange runs one purchase over the HTTPS binding with real signatures.
+type failedJournal struct{}
+
+func (failedJournal) Append(any) error { return io.ErrClosedPipe }
+
+// TestExchange runs one purchase over the HTTP handler with real signatures
+// and restarts between quote, acceptance, delivery and lookup.
 func TestExchange(t *testing.T) {
 	now := at("2026-12-22T10:00:00Z")
 	c, s := newParty(t, 1, "ask", "spend"), newParty(t, 11, "offer", "record-payment", "serve")
-	p := NewProvider(s.name, NewStore(Policy{}), NoJournal{}, func() time.Time { return now })
-	p.Sign = SignWith(s.work)
-	h := (&Server{P: p, Evidence: s.evidence}).Handler()
+	path := filepath.Join(t.TempDir(), "decisions")
+	var p *Provider
+	var h http.Handler
+	var journal *FileJournal
+	restart := func() {
+		t.Helper()
+		if journal != nil {
+			if err := journal.Close(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var err error
+		journal, err = OpenFileJournal(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p = NewProvider(s.name, NewStore(Policy{}), journal, func() time.Time { return now })
+		p.Sign = SignWith(s.work)
+		if err := p.Replay(path); err != nil {
+			t.Fatal(err)
+		}
+		h = (&Server{P: p, Evidence: s.evidence}).Handler()
+	}
+	restart()
+	t.Cleanup(func() {
+		if journal != nil {
+			journal.Close()
+		}
+	})
 	money := func(a string) M { return M{"asset_id": "test:credit", "exponent": int64(0), "amount": a} }
 	q := signed(t, s.work, M{"type": "wwap.quote", "version": int64(1), "quote_id": "q", "issuer": s.name, "caller": c.name, "request_digest": RawDigest(nil), "service_id": "x",
 		"terms": M{"rights": []any{"read"}, "deliver_within_seconds": int64(600), "retain_seconds": int64(86400), "refund": "full-if-undelivered", "documents": []any{},
 			"payees": []any{M{"identity": s.name, "role": "provider", "amount": "40"}}},
 		"price": money("40"), "rail": "prepaid", "record_keeper": s.name, "selected_profiles": []any{"wwap:provider/1"}, "issued_at": "2026-12-22T10:00:00Z", "expires_at": "2026-12-22T11:00:00Z"})
+	p.Journal = failedJournal{}
+	if err := p.AddQuote(q); err != io.ErrClosedPipe || len(p.quotes) != 0 {
+		t.Fatal("a failed journal write published a quote", err)
+	}
+	p.Journal = journal
 	if err := p.AddQuote(q); err != nil {
 		t.Fatal(err)
+	}
+	restart()
+	if _, err := p.SignAgain(q); err != nil {
+		t.Fatal("lost a binding quote at restart:", err)
 	}
 	acc := func(k string, w *SlhKey) *Record {
 		return signed(t, w, M{"type": "wwap.acceptance", "version": int64(1), "operation_key": k, "caller": c.name, "audience": s.name, "quote_digest": q.Digest(),
@@ -111,6 +155,11 @@ func TestExchange(t *testing.T) {
 	if st, b := post("/wwap/v1/consultations", other); st != 403 {
 		t.Fatal("a stranger's signature", st, string(b))
 	}
+	p.Journal = failedJournal{}
+	if _, err := p.Accept(a, nil); err != io.ErrClosedPipe || len(p.Operations()) != 0 || len(p.acceptances) != 0 {
+		t.Fatal("a failed journal write published an acceptance", err)
+	}
+	p.Journal = journal
 	st, b := post("/wwap/v1/consultations", a)
 	if st != 202 || reply(b, false, false).Operation.Str("state") != "accepted" {
 		t.Fatal(st, string(b))
@@ -118,6 +167,7 @@ func TestExchange(t *testing.T) {
 	if st, b := post("/wwap/v1/consultations", acc("k2", c.work)); st != 409 {
 		t.Fatal("one quote, two keys", st, string(b))
 	}
+	restart()
 	content := []byte("result")
 	base := func(m M) M {
 		m["version"], m["issuer"], m["operation_key"], m["acceptance_digest"] = int64(1), s.name, "k1", a.Digest()
@@ -130,12 +180,32 @@ func TestExchange(t *testing.T) {
 	if _, err := p.Finish(c.name, "k1", Result{State: "ready", Answer: ans, Receipt: rc, Content: content}); err != nil {
 		t.Fatal(err)
 	}
-	look := signed(t, c.work, M{"type": "wwap.lookup", "version": int64(1), "caller": c.name, "audience": s.name, "operation_key": "k1", "acceptance_digest": a.Digest(), "nonce": "n1", "issued_at": "2026-12-22T10:00:00Z"})
+	restart()
+	lookup := func(nonce string) *Record {
+		return signed(t, c.work, M{"type": "wwap.lookup", "version": int64(1), "caller": c.name, "audience": s.name, "operation_key": "k1", "acceptance_digest": a.Digest(), "nonce": nonce, "issued_at": FormatInstant(now)})
+	}
+	look := lookup("n1")
 	st, b = post("/wwap/v1/operations/lookup", look)
 	r := reply(b, false, false)
 	if st != 200 || r.Operation.Str("state") != "ready" || !bytes.Equal(r.Content, content) {
 		t.Fatal(st, string(b))
 	}
+	if len(r.With) != 2 || r.With[0].Digest() != q.Digest() || r.With[1].Digest() != a.Digest() {
+		t.Fatal("missing quote or acceptance after restart")
+	}
+	for i, record := range []*Record{q, a, ans, rc} {
+		got := []*Record{r.With[0], r.With[1], r.Answer, r.Receipt}[i]
+		if !reflect.DeepEqual(got.Obj, record.Obj) {
+			t.Errorf("%s changed on replay", record.Type)
+		}
+	}
+	stored := p.Operations()[0]
+	for _, record := range []M{stored.Receipt, stored.Answer} {
+		if _, err := CheckRecord(record, ""); err != nil {
+			t.Errorf("record unusable after replay: %v", err)
+		}
+	}
+	restart()
 	if st, _ := post("/wwap/v1/operations/lookup", look); st != 422 {
 		t.Fatal("a lookup sent twice", st)
 	}
@@ -147,5 +217,38 @@ func TestExchange(t *testing.T) {
 	ac := NewAccount(q, a)
 	if err := ac.ApplyReceipt(r.Receipt); err != nil || ac.Totals().Spent.String() != "40" || ac.Totals().Held.Sign() != 0 {
 		t.Fatal(err, ac.Totals())
+	}
+
+	now = now.Add(24 * time.Hour)
+	restart()
+	st, b = post("/wwap/v1/consultations", a)
+	if again := reply(b, false, true); st != 200 || again.Operation.Digest() != r.Operation.Digest() || len(p.Operations()) != 1 {
+		t.Fatal("lost the decision or accepted twice after expiry")
+	}
+	st, b = post("/wwap/v1/operations/lookup", lookup("n3"))
+	if later := reply(b, false, false); st != 200 || later.Content != nil || later.Answer == nil || later.Receipt == nil || len(later.With) != 2 {
+		t.Fatal("wrong result at the end of retention")
+	}
+}
+
+// Replay can read decisions written before the journal stored papers.
+// A failed replay must leave the previous state untouched.
+func TestReplayEarlierJournal(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "journal")
+	const old = `{"Op":{"Provider":"s","Caller":"c","Key":"k","State":"refused","Revision":1}}` + "\n"
+	if err := os.WriteFile(path, []byte(old), 0600); err != nil {
+		t.Fatal(err)
+	}
+	p := NewProvider("s", nil, NoJournal{}, time.Now)
+	if err := p.Replay(path); err != nil || len(p.Operations()) != 1 || len(p.acceptances) != 0 || len(p.quotes) != 0 {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{`{"Quote":{"type":"wwap.quote"}}`, `{"Op":{"Provider":"someone else"}}`, `{"Op":`} {
+		if err := os.WriteFile(path, []byte("{\"Nonce\":\"extra\"}\n"+bad), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := p.Replay(path); err == nil || len(p.nonces) != 0 || len(p.Operations()) != 1 || p.Operations()[0].Key != "k" {
+			t.Fatal("partial replay", err)
+		}
 	}
 }
