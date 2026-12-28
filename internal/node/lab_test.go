@@ -493,19 +493,25 @@ func TestHeldAndSources(t *testing.T) {
 	defer a.kill()
 	b := start(t, config(t, 2, a.cfg.Listen))
 	defer b.kill()
-	eventually(t, "the records of the other one", 10*time.Second, func() bool { return contacts(b) == 1 && len(b.held(true)) >= 6 })
 	url := control(t, b.Node)
-	var held []heldRecord
-	get(t, url+"/held", &held)
-	seen := map[string]bool{}
-	for _, h := range held {
-		if h.Issuer == a.self.ID && (h.Type == "wwap.node" && h.Slot == "" || h.Type == "wwap.listing" && h.Slot == "lab") && h.Revision != "" && strings.HasPrefix(h.Digest, "shake256-512:") && !h.Withdrawn {
-			seen[h.Type] = true
+	// The store can already contain several pieces of evidence before the
+	// listing arrives. Wait for the two records we actually need.
+	eventually(t, "the peer's node record and listing on /held", 10*time.Second, func() bool {
+		if contacts(b) != 1 {
+			return false
 		}
-	}
-	if len(seen) != 2 {
-		t.Fatalf("%+v", held)
-	}
+		var held []heldRecord
+		get(t, url+"/held", &held)
+		var node, listing bool
+		for _, h := range held {
+			if h.Issuer != a.self.ID || h.Withdrawn || h.Revision == "" || !strings.HasPrefix(h.Digest, "shake256-512:") {
+				continue
+			}
+			node = node || h.Type == "wwap.node" && h.Slot == ""
+			listing = listing || h.Type == "wwap.listing" && h.Slot == labListing
+		}
+		return node && listing
+	})
 	var s struct {
 		Peers []struct {
 			Sources []string `json:"sources"`
@@ -518,6 +524,59 @@ func TestHeldAndSources(t *testing.T) {
 	}
 	if get(t, url+"/do?what=nothing", nil) != http.StatusNotFound {
 		t.Fatal("an unknown action")
+	}
+}
+
+// The only address given to either peer is the seed's. A withdrawal signed
+// after it stops must reach the reader and survive an offline restart.
+func TestListingWithdrawalWithoutSeed(t *testing.T) {
+	join := func(id int, peers ...string) *running {
+		c := config(t, id, peers...)
+		c.Final = true
+		return start(t, c)
+	}
+	seed := join(1)
+	defer func() {
+		if seed != nil {
+			seed.kill()
+		}
+	}()
+	publisher := join(2, seed.cfg.Listen)
+	defer publisher.kill()
+	reader := join(3, seed.cfg.Listen)
+	defer func() {
+		if reader != nil {
+			reader.kill()
+		}
+	}()
+
+	hasListing := func(n *Node, withdrawal string) bool {
+		for _, h := range n.held(true) {
+			if h.Issuer == publisher.self.ID && h.Type == "wwap.listing" && h.Slot == labListing {
+				return h.Signature == "ok" && h.Withdrawn == (withdrawal != "") &&
+					(withdrawal == "" || h.Revision == withdrawal)
+			}
+		}
+		return false
+	}
+	eventually(t, "peers discover each other and the active listing", 20*time.Second, func() bool {
+		return finds(publisher, reader.cfg.Name).Reached && finds(reader, publisher.cfg.Name).Reached && hasListing(reader.Node, "")
+	})
+	seed.kill()
+	seed = nil
+	revision, err := publisher.withdraw(labListing)
+	if err != nil || revision == "" {
+		t.Fatalf("withdraw: revision %q, error %v", revision, err)
+	}
+	eventually(t, "reader receives the signed withdrawal", 20*time.Second, func() bool {
+		return hasListing(reader.Node, revision)
+	})
+	cfg := reader.cfg
+	reader.kill()
+	reader = nil
+	reopened, _ := opened(t, cfg) // No network loop to repopulate the store.
+	if !hasListing(reopened, revision) {
+		t.Fatalf("lost signed withdrawal %s after restart", revision)
 	}
 }
 
