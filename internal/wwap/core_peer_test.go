@@ -26,7 +26,7 @@ import (
 // the test binary and use the one-line control messages in CONTRIBUTING.md.
 // Only the HTTPS connection carries protocol records.
 func TestCoreHTTPS(t *testing.T) {
-	paid, free := echoTerms{"test-credit", "40"}, echoTerms{"none", "0"}
+	paid, free := echoTerms{rail: "test-credit", amount: "40"}, echoTerms{rail: "none", amount: "0"}
 	terms := paid
 	switch os.Getenv("WWAA_CORE_RAIL") {
 	case "", paid.rail:
@@ -36,14 +36,15 @@ func TestCoreHTTPS(t *testing.T) {
 		t.Fatal("WWAA_CORE_RAIL must be test-credit or none")
 	}
 	role := os.Getenv("WWAA_CORE_ROLE")
+	terms.closeFirst = role == "close-provider" || role == "close-caller" || role == "close-on-segment"
 	switch role {
-	case "provider":
+	case "provider", "close-provider":
 		addr, finish := echoProvider(t, terms)
 		mustCore(t, json.NewEncoder(os.Stdout).Encode(addr))
 		_, err := io.Copy(io.Discard, os.Stdin)
 		mustCore(t, err)
 		mustCore(t, json.NewEncoder(os.Stdout).Encode(finish()))
-	case "caller", "recover", "recover-on-segment":
+	case "caller", "recover", "recover-on-segment", "close-caller", "close-on-segment":
 		in := json.NewDecoder(os.Stdin)
 		address := func() coreAddress {
 			var addr coreAddress
@@ -57,22 +58,30 @@ func TestCoreHTTPS(t *testing.T) {
 		mustCore(t, json.NewEncoder(os.Stdout).Encode(echoCaller(t, terms, address(), reconnect)))
 	case "":
 		for _, terms := range []echoTerms{paid, free} {
-			t.Run(terms.rail, func(t *testing.T) {
-				addr, finish := echoProvider(t, terms)
-				bought := echoCaller(t, terms, addr, func() coreAddress { return addr })
-				if sold := finish(); sold != bought {
-					t.Fatalf("different views of the exchange: %+v and %+v", sold, bought)
-				}
-			})
+			for _, step := range []string{"accept", "close"} {
+				terms.closeFirst = step == "close"
+				t.Run(terms.rail+"/"+step, func(t *testing.T) {
+					addr, finish := echoProvider(t, terms)
+					bought := echoCaller(t, terms, addr, func() coreAddress { return addr })
+					if sold := finish(); sold != bought {
+						t.Fatalf("different views of the exchange: %+v and %+v", sold, bought)
+					}
+				})
+			}
 		}
 	default:
-		t.Fatal("WWAA_CORE_ROLE must be caller, recover, recover-on-segment or provider")
+		t.Fatal("unknown WWAA_CORE_ROLE", role)
 	}
 }
 
+const closePath = "/wwap/v1/operations/close"
+
 const echoType = "text/plain; charset=utf-8"
 
-type echoTerms struct{ rail, amount string }
+type echoTerms struct {
+	rail, amount string
+	closeFirst   bool
+}
 
 func (e echoTerms) payees(provider string) []any {
 	if e.amount == "0" {
@@ -93,6 +102,7 @@ type outcome struct {
 	Answer     string `json:"answer"`
 	Receipt    string `json:"receipt"`
 	Content    string `json:"content"`
+	Refusal    string `json:"refusal,omitempty"`
 }
 
 func mustCore(t *testing.T, err error) {
@@ -161,7 +171,7 @@ func echoProvider(t *testing.T, terms echoTerms) (coreAddress, func() outcome) {
 	var server *Server
 	var manifest *Record
 	var input []byte
-	var completed int
+	var dropped bool
 	var mu sync.Mutex
 	open := func() error {
 		if journal != nil {
@@ -191,7 +201,7 @@ func echoProvider(t *testing.T, terms echoTerms) (coreAddress, func() outcome) {
 			if err := CheckRequest(m.Record, m.Input, OfferOf(manifest), now); err != nil {
 				return nil, err
 			}
-			if input != nil || completed != 0 {
+			if input != nil || dropped {
 				return nil, fail(NotAvailable, "only one quote in this test")
 			}
 			q, err := issueEcho(p, M{"type": "wwap.quote", "quote_id": newID(), "caller": m.Record.Str("caller"), "request_digest": m.Record.Digest(),
@@ -210,31 +220,36 @@ func echoProvider(t *testing.T, terms echoTerms) (coreAddress, func() outcome) {
 		}}
 		return nil
 	}
-	// Every request goes through the normal handler. For the first acceptance,
-	// finish and sync the purchase but cut the connection without sending a byte.
+	// The first decision uses the normal handler and journal. Reopen
+	// the provider and cut the connection before the reply leaves.
+	dropPath := "/wwap/v1/consultations"
+	if terms.closeFirst {
+		dropPath = closePath
+	}
 	peer := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
 		h := server.Handler()
-		if completed != 0 || r.URL.Path != "/wwap/v1/consultations" {
+		if dropped || r.URL.Path != dropPath {
 			h.ServeHTTP(w, r)
 			return
 		}
 		held := httptest.NewRecorder()
 		h.ServeHTTP(held, r)
 		ops := server.P.Operations()
-		if held.Code != http.StatusAccepted || len(ops) != 1 {
-			t.Errorf("accept failed: %d (operations: %d)", held.Code, len(ops))
-			panic(http.ErrAbortHandler)
-		}
-		if err := deliverEcho(server.P, ops[0], input, terms); err != nil {
-			t.Error(err)
-		} else {
-			completed++
-			input = nil
-			if err := open(); err != nil {
-				t.Error(err)
+		if len(ops) != 1 || held.Code != StatusOf(ops[0].State) {
+			t.Errorf("decision failed: %d (operations: %d)", held.Code, len(ops))
+		} else if terms.closeFirst {
+			if ops[0].State != "refused" {
+				t.Error("expected a refusal")
 			}
+		} else if err := deliverEcho(server.P, ops[0], input, terms); err != nil {
+			t.Error(err)
+		}
+		dropped = true
+		input = nil
+		if err := open(); err != nil {
+			t.Error(err)
 		}
 		panic(http.ErrAbortHandler)
 	}))
@@ -251,14 +266,28 @@ func echoProvider(t *testing.T, terms echoTerms) (coreAddress, func() outcome) {
 	return coreAddress{peer.URL, s.name, peer.Certificate().Raw}, func() outcome {
 		peer.Close()
 		ops := server.P.Operations()
-		if len(ops) != 1 || completed != 1 || ops[0].State != "ready" || (ops[0].Receipt == nil) != (terms.amount == "0") {
+		if len(ops) != 1 || !dropped {
+			t.Fatal("expected one durable decision and one lost reply")
+		}
+		if terms.closeFirst {
+			op := ops[0]
+			if op.State != "refused" || op.Code != "CLOSED_BY_CALLER" || op.Receipt != nil || op.AnswerDigest != "" || op.QuoteDigest != "" || op.Content != nil {
+				t.Fatal("a delayed acceptance took effect")
+			}
+			record, err := server.P.Record(op)
+			mustCore(t, err)
+			name, err := RecordDigest(record)
+			mustCore(t, err)
+			return outcome{Acceptance: op.AcceptanceDigest, Refusal: name}
+		}
+		if ops[0].State != "ready" || (ops[0].Receipt == nil) != (terms.amount == "0") {
 			t.Fatal("expected one completed purchase")
 		}
 		op := ops[0]
 		if op.exposure().total().String() != terms.amount || op.stillChargeable().Sign() != 0 {
 			t.Fatal("wrong provider totals")
 		}
-		return outcome{op.QuoteDigest, op.AcceptanceDigest, op.AnswerDigest, op.ReceiptDigest, RawDigest(op.Content)}
+		return outcome{Quote: op.QuoteDigest, Acceptance: op.AcceptanceDigest, Answer: op.AnswerDigest, Receipt: op.ReceiptDigest, Content: RawDigest(op.Content)}
 	}
 }
 
@@ -287,7 +316,7 @@ func peerHTTP(t *testing.T, addr coreAddress) func(string, M, int) []byte {
 	// Only the explicit two-host fixture uses the same isolated subnet
 	// as TestSeparateHosts. A control message cannot choose another host.
 	host := "127.0.0.1"
-	if os.Getenv("WWAA_CORE_ROLE") == "recover-on-segment" {
+	if role := os.Getenv("WWAA_CORE_ROLE"); role == "recover-on-segment" || role == "close-on-segment" {
 		host = "192.0.2.1"
 	}
 	u, err := url.Parse(addr.URL)
@@ -393,6 +422,11 @@ func echoCaller(t *testing.T, terms echoTerms, addr coreAddress, reconnect func(
 	a := acceptance(key)
 	mustCore(t, CheckAcceptance(quote, a, time.Now()))
 	account := NewAccount(quote, a)
+	query := func(kind string) M {
+		return request(signed(t, c.work, M{"type": kind, "version": int64(1), "caller": c.name, "audience": addr.Identity,
+			"operation_key": key, "acceptance_digest": a.Digest(), "nonce": newID(), "issued_at": FormatInstant(time.Now())}))
+	}
+
 	read := func(raw []byte, closeReply, repeat bool) *ReplyParts {
 		t.Helper()
 		r, err := ParseReply(raw, quote, a, closeReply, repeat)
@@ -405,10 +439,20 @@ func echoCaller(t *testing.T, terms echoTerms, addr coreAddress, reconnect func(
 			_, err := store.VerifyRecord(item, time.Now())
 			mustCore(t, err)
 		}
-		if r.Operation == nil || r.Operation.Str("state") != "ready" {
-			t.Fatal("missing ready operation")
+		if r.Operation == nil {
+			t.Fatal("missing operation")
 		}
 		mustCore(t, account.ApplyOperation(r.Operation))
+		if terms.closeFirst {
+			if r.Operation.Str("state") != "refused" || r.Operation.Str("code") != "CLOSED_BY_CALLER" ||
+				r.Answer != nil || r.Receipt != nil || r.Content != nil || len(r.With) != 0 {
+				t.Fatal("expected only a refusal")
+			}
+			return r
+		}
+		if r.Operation.Str("state") != "ready" {
+			t.Fatal("missing ready operation")
+		}
 		// A repeated acceptance can return the operation alone (WIR-033).
 		if !repeat && (r.Receipt == nil) != (terms.amount == "0") {
 			t.Fatal("unexpected presence or absence of the receipt")
@@ -419,8 +463,22 @@ func echoCaller(t *testing.T, terms echoTerms, addr coreAddress, reconnect func(
 		return r
 	}
 	var first *ReplyParts
+	var closeRequest M
 	if reconnect != nil {
-		send(accept, request(a), 0) // the provider drops the connection
+		if terms.closeFirst {
+			// Hold the original acceptance in transit. A miss proves nothing (WIR-039).
+			missing := body(send(lookup, query("wwap.lookup"), 404))
+			if code, err := readProblem(missing); err != nil || code != OperationNotFound {
+				t.Fatal("expected a missing operation")
+			}
+			closeRequest = query("wwap.close")
+			send(closePath, closeRequest, 0)
+			if totals := account.Totals(); totals.Held.String() != terms.amount || totals.Spent.Sign() != 0 {
+				t.Fatal("released without a signed decision", totals)
+			}
+		} else {
+			send(accept, request(a), 0)
+		}
 		next := reconnect()
 		if next.Identity != addr.Identity {
 			t.Fatal("identity changed after restart")
@@ -435,9 +493,18 @@ func echoCaller(t *testing.T, terms echoTerms, addr coreAddress, reconnect func(
 			t.Fatal("missing first result")
 		}
 	}
-	query := func(kind string) M {
-		return request(signed(t, c.work, M{"type": kind, "version": int64(1), "caller": c.name, "audience": addr.Identity,
-			"operation_key": key, "acceptance_digest": a.Digest(), "nonce": newID(), "issued_at": FormatInstant(time.Now())}))
+	if terms.closeFirst {
+		// Repeat the very same close after restart, then let the original acceptance arrive.
+		stopped := read(send(closePath, closeRequest, 200), true, false).Operation.Digest()
+		late := read(send(accept, request(a), 200), false, true)
+		check := read(send(lookup, query("wwap.lookup"), 200), false, false)
+		if late.Operation.Digest() != stopped || check.Operation.Digest() != stopped {
+			t.Fatal("refusal changed")
+		}
+		if totals := account.Totals(); totals.Free.String() != terms.amount || totals.Spent.Sign() != 0 || totals.Held.Sign() != 0 {
+			t.Fatal("wrong totals after refusal", totals)
+		}
+		return outcome{Acceptance: a.Digest(), Refusal: stopped}
 	}
 	look := query("wwap.lookup")
 	r := read(send(lookup, look, 200), false, false)
@@ -474,12 +541,12 @@ func echoCaller(t *testing.T, terms echoTerms, addr coreAddress, reconnect func(
 	if code, err := readProblem(conflict); err != nil || code != OperationKeyConflict || conflict["operation_key"] != key {
 		t.Fatal("one quote accepted with two keys")
 	}
-	closed := read(send("/wwap/v1/operations/close", query("wwap.close"), 200), true, false)
+	closed := read(send(closePath, query("wwap.close"), 200), true, false)
 	if closed.Operation.Digest() != r.Operation.Digest() || closed.Answer != nil || closed.Content != nil || receipt(closed) != receipt(r) {
 		t.Fatal("wrong close reply")
 	}
 	if totals := account.Totals(); totals.Spent.String() != terms.amount || totals.Held.Sign() != 0 {
 		t.Fatal("wrong caller totals", totals)
 	}
-	return outcome{quote.Digest(), a.Digest(), r.Answer.Digest(), receipt(r), RawDigest(r.Content)}
+	return outcome{Quote: quote.Digest(), Acceptance: a.Digest(), Answer: r.Answer.Digest(), Receipt: receipt(r), Content: RawDigest(r.Content)}
 }

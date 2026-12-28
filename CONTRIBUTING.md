@@ -142,13 +142,18 @@ only for this test. Keep hostname and signature verification on.
 | `caller` | Send one address. Serve the result on the first acceptance. |
 | `recover` | Send one address. Commit the result, then drop the connection before sending any reply. Send a second address for the same identity after restarting the provider. |
 | `recover-on-segment` | Same as `recover`, with the provider on 192.0.2.1 instead of loopback. Both addresses must name that host. |
+| `close-provider` | Read the address, ask for a quote and hold back the acceptance. Look up the missing operation, then close it. The provider drops the close reply and reopens its journal. Repeat the close, deliver the original acceptance, then close standard input. |
+| `close-caller` | Send one address. After recording the caller's close, stop before sending its reply. Send a second address for the same identity after reopening. |
+| `close-on-segment` | Same as `close-caller`, with both provider addresses on 192.0.2.1. |
 
 Use service `echo`, a UTF-8 string with media type
 `text/plain; charset=utf-8`, use `read`, and rail `test-credit` with the
 provider keeping the record. The default price is 40 units of
 `test:credit` with exponent 2. Set `WWAA_CORE_RAIL=none` for a free
 exchange with the same asset, zero amount, no payees and no receipt.
-The ordinary Go test runs both cases. Return the exact input bytes. The Go caller
+The ordinary Go test runs both prices with each outcome below.
+
+For a completed purchase, return the exact input bytes. The Go caller
 checks the signed manifest, quote, outcome and lookup papers. It repeats
 the lookup nonce, repeats the acceptance, tries a different key on the
 same quote and closes the completed operation. The Go provider reopens its
@@ -156,12 +161,20 @@ journal in the same process after committing the answer and any receipt.
 
 Compare the final JSON object with the other implementation's records.
 `quote`, `acceptance`, `answer` and `receipt` are record digests.
-For this free example `receipt` is an empty string in the local report.
+For a free purchase `receipt` is an empty string in the local report.
 The wire reply uses JSON null for the missing receipt.
 `content` is the digest of the raw answer bytes. Require a successful test
 exit as well. The last line on a normal run is Go's `PASS`. These control
 messages are local to the test. All protocol records travel over HTTPS.
 
+
+For a close before acceptance, the first lookup returns `OPERATION_NOT_FOUND`.
+The full amount stays held through the lost close reply (WIR-039). After the
+restart the caller repeats the **same signed close**. A verified refusal from
+the record keeper frees the amount. A delayed acceptance and a fresh lookup
+must return the same refusal. Compare the `acceptance` and `refusal` digests
+in the local report. The refusal names the acceptance without identifying a
+quote. The four other fields are empty and no service work took place.
 
 ### Repeat the interrupted purchase on two hosts
 
@@ -174,11 +187,15 @@ host and this test binary on the second.
 WWAA_CORE_ROLE=recover-on-segment ./core.test -test.run '^TestCoreHTTPS$' -test.timeout=180s
 ```
 
+For the close trial set `WWAA_CORE_ROLE=close-on-segment` instead. Stop
+the provider after recording the refusal and before sending the reply.
+Use the same two address messages and compare the refusal report above.
+
 Pass each provider address to the caller through a trusted control channel,
 such as the consoles of two virtual machines. The provider certificate must
 cover 192.0.2.1. After committing the result, let the provider exit before
 sending it. Restart from its store with the same identity, a fresh certificate
-and a different port. Forward the second address. Compare all five digests
-and check the provider's effect log for a single entry. A control channel
-must never forward requests, records, answers or a provider's private key.
-All other roles continue to use loopback.
+and a different port. Forward the second address. Compare the report for the
+chosen outcome. Check for exactly one effect on a completed purchase and
+none on a refusal. Keep requests, records, answers and private keys off
+the control channel. Only the two segment roles can leave loopback.
