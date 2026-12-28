@@ -366,6 +366,13 @@ func groupTiers(slots []*slotGroup) [][]*slotGroup {
 // With must, the new record is not the loser. nil says that everybody stays.
 func (h *Holder) loser(list []*item, it *item, k ListKey, now time.Time, must bool) *item {
 	all := append(slices.Clone(list), it)
+	// Exclude the issuer's notices before counting groups and dividing
+	// the longest-held slots. Only the subject itself tells us its issuer.
+	if h.Now && it.Type == "wwap.notice" && k.Kind == "object" {
+		if subject := h.items[k.Value]; subject != nil && subject.Issuer != "" && subject.returns(now) {
+			all = slices.DeleteFunc(all, func(x *item) bool { return x.Issuer == subject.Issuer })
+		}
+	}
 	slots := groupSlots(all, k, it, must)
 	pick := func(part []*slotGroup) *item {
 		part = slices.Clone(part)
