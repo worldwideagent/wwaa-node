@@ -1,0 +1,18 @@
+{
+  "registry": "report-classes",
+  "description": "What a report or an entry of a refusal list is about. The name states a claim and no finding.",
+  "document": "WWAP-MESH",
+  "revision": 1,
+  "entries": [
+    {"name": "child-abuse", "meaning": "Shows the sexual abuse of a child, or leads to it", "status": "active"},
+    {"name": "danger", "meaning": "Puts the life or health of people in danger", "status": "active"},
+    {"name": "fraud", "meaning": "Deceives people to get money, keys or data", "status": "active"},
+    {"name": "intimate-image", "meaning": "An intimate picture that was published against the will of the person shown", "status": "active"},
+    {"name": "malware", "meaning": "A program or data that harms the machine of whoever uses it", "status": "active"},
+    {"name": "objection", "meaning": "Against a refusal: the sender holds it to be wrong", "status": "active"},
+    {"name": "private-data", "meaning": "Data about a person who did not agree", "status": "active"},
+    {"name": "rights", "meaning": "Infringes a copyright, trademark or similar right", "status": "active"},
+    {"name": "spam", "meaning": "Many listings without an offer behind them, or under wrong topics", "status": "active"},
+    {"name": "unlawful", "meaning": "Against a law that the reason names", "status": "active"}
+  ]
+}

@@ -89,3 +89,8 @@ func KnownType(name string) bool { _, ok := reg().records[name]; return ok }
 
 // ErrorStatus is the HTTP status of a registered error code.
 func ErrorStatus(code string) (int64, bool) { n, ok := reg().errors[code]; return n, ok }
+
+var reportClasses = sync.OnceValue(func() map[string]bool { return nameSet("report-classes", "name") })
+
+// ReportClass accepts a registry name or a URI (MSH-067, MSH-070).
+func ReportClass(name string) bool { return reportClasses()[name] || isURIName(name) }

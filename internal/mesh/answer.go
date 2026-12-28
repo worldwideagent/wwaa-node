@@ -239,8 +239,8 @@ func peersOf(list []any) []Peer {
 // MaxBody is the most bytes of a frame body of these operations.
 const MaxBody = 2097152
 
-// CheckBody checks the form of a body: find, find-reply, get, get-reply, put or
-// put-reply. The records in it are not read, because one bad record does not spoil
+// CheckBody checks the form of a body: find, find-reply, get, get-reply, put,
+// put-reply, report or report-reply. The records in it are not read, because one bad record does not spoil
 // the others.
 func CheckBody(name string, v any) error {
 	if err := wwap.CheckForm("body."+name, v); err != nil {
@@ -252,6 +252,31 @@ func CheckBody(name string, v any) error {
 		return checkPutBody(m)
 	case "put-reply":
 		return checkPutReply(m)
+	case "report":
+		if !wwap.ReportClass(m["class"].(string)) {
+			return wwap.Refuse(wwap.Malformed, "a report class must be registered or a URI")
+		}
+		raw, err := wwap.Canonical(m)
+		if err != nil {
+			return err
+		}
+		if len(raw) > MaxReportBytes {
+			return wwap.Refuse(wwap.TooLarge, "report exceeds %d bytes", MaxReportBytes)
+		}
+	}
+	return nil
+}
+
+// MaxReportBytes limits a private report body (MSH-022).
+const MaxReportBytes = 16384
+
+// CheckReportReply checks an answer against the report that was sent (MSH-067).
+func CheckReportReply(id string, reply map[string]any) error {
+	if err := CheckBody("report-reply", reply); err != nil {
+		return err
+	}
+	if reply["report_id"] != id {
+		return wwap.Refuse(wwap.BindingMismatch, "the reply names a different report")
 	}
 	return nil
 }
