@@ -135,6 +135,9 @@ func (h *Holder) find(q *wwap.Record, asker string, near []Peer, covers bool, no
 		"type": "wwap.found", "version": int64(1), "issuer": h.self, "query": q.Digest(), "as_of": wwap.FormatInstant(now),
 		"region": region, "covers": h.covered(&w, covers), "items": list, "next": next.String(), "more": more, "near": nearJSON(near),
 	}
+	if left := h.leftOut(&w, now); left != nil {
+		found["extensions"] = map[string]any{wwap.ExtLeftOut: left}
+	}
 	return found, with, evidence, nil
 }
 

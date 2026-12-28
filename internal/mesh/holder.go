@@ -153,7 +153,10 @@ func DefaultLimits() Limits {
 
 // Holder keeps public records for others. The caller holds the lock.
 type Holder struct {
-	Limits Limits
+	choices      *Choices
+	omitted      map[string]omittedRecord
+	omittedCount map[ListKey]int
+	Limits       Limits
 	// Proven gives the address groups in which this node has itself reached another
 	// one. Without it the address in the node record counts (MSH-039).
 	Proven func(id string) []string
@@ -407,6 +410,11 @@ func (h *Holder) apply(c *change, at, next span) {
 // setMark puts a mark in the place of the one before, or takes it out when m is nil.
 func (h *Holder) setMark(slot string, m *Mark) {
 	if was := h.marks[slot]; was != nil {
+		if len(h.omitted) > 0 && m != nil && m.Revision > was.Revision {
+			for _, name := range was.Names {
+				h.forgetOmitted(name)
+			}
+		}
 		h.sender(was.From).marks--
 		h.forget(was.From)
 		delete(h.marks, slot)
