@@ -602,6 +602,9 @@ func netRunState(t *testing.T, c netCase) any {
 }
 
 func netRunTimer(t *testing.T, c netCase) any {
+	if c.has("others_wait") {
+		return netObject{"asks_for_notices": AskForNotices(int(c.number(t, "since")), c.boolean(t, "others_wait"))}
+	}
 	live := int(c.number(t, "live"))
 	rnd := rand.New(rand.NewPCG(1, 1))
 	if c.has("moved") {

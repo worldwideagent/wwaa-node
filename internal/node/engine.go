@@ -20,6 +20,16 @@ const (
 
 // copyFrom remembers how far everything of one contact was copied (MSH-037).
 type copyFrom struct {
+	copyProgress               // ordinary records use the same fields on disk as before
+	Notices      *copyProgress `json:",omitempty"`
+	Region       string        `json:",omitempty"` // the smaller one of both regions
+	Filtered     bool          `json:",omitempty"` // the last question no longer asks for every type
+}
+
+// The two streams keep separate cursors, outstanding items and waits. A
+// notice answer never contributes to the coverage of ordinary records.
+type copyProgress struct {
+	Step   int `json:",omitempty"` // resume an unfinished action at this group
 	After  [len(copyOrder)]string
 	Whole  bool // all was copied once
 	Covers bool // the last answer had covers true
@@ -27,9 +37,6 @@ type copyFrom struct {
 
 	Missing []listedItem `json:",omitempty"` // what did not fit into an answer. It is fetched by name before the next question
 	Waits   mesh.Waits   // with -waits long: when it has its turn again (MSH-036)
-	Region  string       // with -waits long: what was copied, the smaller one of both regions
-
-	reached bool // the last question had the end of the list, and the other node covers the region
 }
 
 type listedItem struct {
@@ -45,6 +52,17 @@ var copyOrder = [...][]string{
 	{"wwap.node"},
 	nil,
 }
+
+// In the current edition no ordinary question may also ask for notices.
+// Each group is in the sorted order required by MSH-018.
+var ordinaryOrder = [len(copyOrder)][]string{
+	copyOrder[0],
+	{"wwap.book", "wwap.book-consent", "wwap.checkpoint", "wwap.cosign", "wwap.turn"},
+	copyOrder[2],
+	{"wwap.delegation", "wwap.feed", "wwap.held", "wwap.listing", "wwap.sealing-key", "wwap.witness"},
+}
+
+var noticeOrder = [][]string{{"wwap.notice"}}
 
 // Run starts the node and returns when it was stopped.
 func (n *Node) Run() error {
@@ -643,18 +661,22 @@ func (n *Node) actNearLong(ctx context.Context) {
 
 // nextCopyLong is nextCopy with -waits long: the contacts of the list of the own region whose wait is over. A node that
 // begins to hold back a part of its region copies from everybody again at once (MSH-036, MSH-037).
-func (n *Node) nextCopyLong(now time.Time) *mesh.Contact {
+func (n *Node) nextCopyLong(now time.Time) (*mesh.Contact, bool) {
 	region := n.table.Own()
 	if region == nil {
-		return nil
+		return nil, false
 	}
 	if n.heldBack != n.covers.Held {
 		n.heldBack = n.covers.Held
 		for _, s := range n.copies {
 			s.Waits = mesh.Waits{}
+			if s.Notices != nil {
+				s.Notices.Waits = mesh.Waits{}
+			}
 		}
 	}
-	var best *mesh.Contact
+	var best, notice *mesh.Contact
+	var last, lastNotice time.Time
 	for _, c := range n.table.Contacts() {
 		part, ok := mesh.CopyFrom(*region, c.Region)
 		if !ok || !c.Due(now) {
@@ -663,14 +685,28 @@ func (n *Node) nextCopyLong(now time.Time) *mesh.Contact {
 		if s := n.silent[c.ID]; s != nil && now.Before(s.next) {
 			continue
 		}
-		if s := n.copies[c.ID]; s != nil && !s.Waits.Due(now) && !s.grows(part) {
-			continue
+		var ordinary, notices *copyProgress
+		if s := n.copies[c.ID]; s != nil && !s.grows(part) {
+			ordinary, notices = &s.copyProgress, s.Notices
 		}
-		if best == nil || n.copiedAt(c.ID).Before(n.copiedAt(best.ID)) {
-			best = c
+		if at, due := ordinary.due(now); due && (best == nil || at.Before(last)) {
+			best, last = c, at
+		}
+		if at, due := notices.due(now); n.cfg.Final && due && (notice == nil || at.Before(lastNotice)) {
+			notice, lastNotice = c, at
 		}
 	}
-	return best
+	if notice != nil && mesh.AskForNotices(n.sinceNotices, best != nil) {
+		return notice, true
+	}
+	return best, false
+}
+
+func (p *copyProgress) due(now time.Time) (time.Time, bool) {
+	if p == nil {
+		return time.Time{}, true
+	}
+	return p.Last, p.Waits.Due(now)
 }
 
 // grows tells whether a contact now has to be copied for more than before, because one of the regions changed.
@@ -683,7 +719,8 @@ func (s *copyFrom) grows(part mesh.Region) bool {
 // longest ago. One that did not answer, or was busy, keeps its turn until its wait is over.
 func (n *Node) nextCopy(now time.Time) *mesh.Contact {
 	if n.rules.long {
-		return n.nextCopyLong(now)
+		c, _ := n.nextCopyLong(now)
+		return c
 	}
 	region := n.table.Own()
 	if region == nil {
@@ -719,30 +756,64 @@ func (n *Node) actCopy(ctx context.Context, from string) {
 	n.mu.Lock()
 	now := n.clock.Now()
 	c := n.table.Get(from)
+	notices := false
 	if from == "" {
-		c = n.nextCopy(now)
+		if n.rules.long {
+			c, notices = n.nextCopyLong(now)
+		} else {
+			c = n.nextCopy(now)
+		}
 	}
 	if c == nil || n.covers.Full { // MSH-037
 		n.mu.Unlock()
 		return
 	}
 	p, group, region, sources := c.Peer(), c.Group, *n.table.Own(), slices.Clone(c.Sources)
-	state := n.copies[p.ID]
+	streams := n.copies[p.ID]
 	if n.rules.long {
 		region, _ = mesh.CopyFrom(region, c.Region)
-		if state != nil && state.grows(region) {
-			state = nil
+		if streams != nil && streams.grows(region) {
+			streams = nil
 		}
 	}
-	if state == nil {
-		state = &copyFrom{}
-		n.copies[p.ID] = state
+	if streams == nil {
+		streams = &copyFrom{}
+		n.copies[p.ID] = streams
 	}
-	state.Region = region.String()
+	streams.Region = region.String()
+	state, order := &streams.copyProgress, copyOrder[:]
+	if streams.Filtered != n.cfg.Final {
+		// A cursor is bound to the exact type list that produced it.
+		streams.After = [len(copyOrder)]string{}
+		streams.Step, streams.Whole, streams.Filtered = 0, false, n.cfg.Final
+	}
+	if n.cfg.Final {
+		if !n.rules.long {
+			notices = mesh.AskForNotices(n.sinceNotices, true)
+		} else if from != "" {
+			_, due := streams.Notices.due(now)
+			notices = due && mesh.AskForNotices(n.sinceNotices, streams.Waits.Due(now))
+		}
+		if notices {
+			if streams.Notices == nil {
+				streams.Notices = &copyProgress{}
+			}
+			state, order = streams.Notices, noticeOrder
+			n.sinceNotices = 0
+		} else {
+			order = ordinaryOrder[:]
+			n.sinceNotices = min(9, n.sinceNotices+1)
+		}
+		defer n.changed.Store(true) // include the last answer even if we saved during a request
+	}
 	state.Last = now
+	i := state.Step
+	if i < 0 || i > len(order) {
+		i = 0
+	}
 	n.mu.Unlock()
 	kept, end, silent := 0, false, false
-	for i := 0; ctx.Err() == nil && load.left() > 0; {
+	for ctx.Err() == nil && load.left() > 0 {
 		if len(state.Missing) > 0 {
 			next := state.Missing[0]
 			if !load.whole(next.Size + 1024) { // with the question and the head of the answer
@@ -754,15 +825,16 @@ func (n *Node) actCopy(ctx context.Context, from string) {
 			kept += n.fetch(ctx, p, next.Name)
 			continue
 		}
-		if i == len(copyOrder) {
-			if end = true; state.reached {
-				n.mu.Lock()
+		if i == len(order) {
+			n.mu.Lock()
+			end, state.Step = true, 0
+			if !notices && state.Whole && state.Covers {
 				n.covers.Copied(p.ID, region)
-				n.mu.Unlock()
 			}
+			n.mu.Unlock()
 			break
 		}
-		if state.Whole && copyOrder[i] != nil {
+		if !n.cfg.Final && state.Whole && order[i] != nil {
 			i++ // after the first time everything new comes in one list
 			continue
 		}
@@ -770,7 +842,7 @@ func (n *Node) actCopy(ctx context.Context, from string) {
 		if most < copyReserve {
 			break
 		}
-		a, err := n.ask(ctx, p, question{region: &region, types: copyOrder[i], after: state.After[i], limit: copyItems, bytes: int(most)})
+		a, err := n.ask(ctx, p, question{region: &region, types: order[i], after: state.After[i], limit: copyItems, bytes: int(most)})
 		if err != nil {
 			silent = true
 			break
@@ -790,8 +862,11 @@ func (n *Node) actCopy(ctx context.Context, from string) {
 			}
 		}
 		if more, _ := a.Found.Obj["more"].(bool); !more {
-			state.Whole, state.reached = copyOrder[i] == nil, copyOrder[i] == nil && a.Covers
 			i++
+			state.Whole = i == len(order)
+			if n.cfg.Final {
+				state.Step = i
+			}
 		}
 		n.mu.Unlock() // with -waits long save reads the state too
 	}
