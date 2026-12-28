@@ -22,8 +22,9 @@ type Decision struct {
 // and the file names for pieces and tiles it agreed to store. Apply them again
 // before serving after a restart. The holder does not publish the decisions.
 type Choices struct {
-	Local map[RefusalSubject]Decision
-	Files map[string][]string // object name to the files it belongs to
+	followed map[ListName]*followedList
+	Local    map[RefusalSubject]Decision
+	Files    map[string][]string // object name to the files it belongs to
 }
 
 // Only this information survives in the omission count. No body, signature,
@@ -60,16 +61,39 @@ func (r omittedRecord) subjects(c *Choices) []RefusalSubject {
 	return append(keys, RefusalSubject{Issuer: r.issuer})
 }
 
+func (c *Choices) explicit(keys []RefusalSubject, now time.Time) (Decision, bool) {
+	for _, key := range keys {
+		if d, ok := c.Local[key]; ok && (d.Until.IsZero() || now.Before(d.Until)) {
+			return d, true
+		}
+	}
+	return Decision{}, false
+}
+
 func (c *Choices) decision(r omittedRecord, now time.Time) Decision {
+	return c.sources(r, now, nil)
+}
+
+// A local decision, even a broad one, comes before all followed lists.
+func (c *Choices) sources(r omittedRecord, now time.Time, names map[ListName]bool) Decision {
 	if c == nil {
 		return Decision{}
 	}
-	for _, key := range r.subjects(c) {
-		if d, ok := c.Local[key]; ok && (d.Until.IsZero() || now.Before(d.Until)) {
-			return d
+	keys := r.subjects(c)
+	if d, ok := c.explicit(keys, now); ok {
+		return d
+	}
+	d := Decision{}
+	for name, list := range c.followed {
+		if list.matches(keys, now) {
+			d.Refuse = true
+			if names == nil {
+				break
+			}
+			names[name] = true
 		}
 	}
-	return Decision{}
+	return d
 }
 
 // ApplyChoices takes newly refused records out of the holder, retaining their
@@ -80,7 +104,14 @@ func (h *Holder) ApplyChoices(c Choices, now time.Time) error {
 	for name, names := range files {
 		files[name] = slices.Clone(names)
 	}
-	h.choices = &Choices{Local: maps.Clone(c.Local), Files: files}
+	if h.choices == nil {
+		h.choices = &Choices{}
+	}
+	h.choices.Local, h.choices.Files = maps.Clone(c.Local), files
+	return h.refreshChoices(now)
+}
+
+func (h *Holder) refreshChoices(now time.Time) error {
 	h.pruneOmitted(now)
 	for _, it := range h.items {
 		r := description(it)
@@ -185,16 +216,16 @@ func (h *Holder) leftOut(w *wanted, now time.Time) map[string]any {
 	}
 	h.pruneOmitted(now)
 	count := 0
+	names := map[ListName]bool{}
 	for _, r := range h.omitted {
 		if len(w.types) > 0 && !slices.Contains(w.types, r.kind) {
 			continue
 		}
-		if h.choices.decision(r, now).Reason == "child-abuse" {
-			continue
-		}
 		for _, k := range r.keys {
 			if w.region.Contains(OfKey(k.Key())) {
-				count++
+				if h.choices.sources(r, now, names).Reason != "child-abuse" {
+					count++
+				}
 				break
 			}
 		}
@@ -202,7 +233,7 @@ func (h *Holder) leftOut(w *wanted, now time.Time) map[string]any {
 	if count == 0 {
 		return nil
 	}
-	return map[string]any{"count": strconv.Itoa(count), "lists": []any{}}
+	return map[string]any{"count": strconv.Itoa(count), "lists": listSources(names)}
 }
 
 // GetAt distinguishes an operator refusal from a missing object. A

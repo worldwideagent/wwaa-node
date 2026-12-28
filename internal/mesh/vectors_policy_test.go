@@ -1,8 +1,12 @@
 package mesh
 
 import (
+	"bytes"
+	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -18,6 +22,7 @@ func TestVectorsPolicy(t *testing.T) {
 	}{
 		{"refusal-lists", policyFile},
 		{"refusals", policySteps},
+		{"followed-lists", policySteps},
 	} {
 		t.Run(g.name, func(t *testing.T) {
 			if _, err := os.Stat(filepath.Join("..", "..", "spec", "vectors", "mesh", g.name+".json")); os.IsNotExist(err) {
@@ -66,6 +71,48 @@ func policySteps(t *testing.T, _ *holdFile, c obj) any {
 		h.Expire(now)
 		var got any
 		switch step["do"] {
+		case "new-revision":
+			var lines [][]byte
+			for _, v := range step["entries"].([]any) {
+				raw, err := wwap.Canonical(v)
+				if err != nil {
+					t.Fatal(err)
+				}
+				lines = append(lines, append(raw, '\n'))
+			}
+			slices.SortFunc(lines, bytes.Compare)
+			var classes []string
+			if step["classes"] != nil {
+				classes = texts(step["classes"])
+			}
+			impact, err := h.ReviewList(step["listing"].(obj), bytes.Join(lines, nil), classes, step["agreed"] == true, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got = obj{"would_refuse": impact.WouldRefuse, "asks_the_operator": impact.Ask}
+		case "leave-list":
+			got = accepted(h.LeaveList(ListName{step["issuer"].(string), step["listing_id"].(string)}, now))
+		case "offered-many":
+			// Preload the listed records without extra evidence records. The
+			// denominator in this group is the exact number supplied.
+			for j := range step["count"].(int64) {
+				m := maps.Clone(step["record"].(obj))
+				m["listing_id"] = fmt.Sprintf("offer-%d", j)
+				r, err := wwap.CheckRecord(m, "wwap.listing")
+				if err != nil {
+					t.Fatal(err)
+				}
+				raw, err := wwap.Canonical(m)
+				if err != nil {
+					t.Fatal(err)
+				}
+				it := h.newItem(r, raw, "", now)
+				it.Right = wwap.Forever
+				if err := h.commit(&change{Add: it}, raw, false); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got = obj{"accepted": true}
 		case "offered":
 			r := signedBy(step["record"].(obj), step["by"])
 			if id := signerIn(r); !only && id != "" && !h.knows(id) {
