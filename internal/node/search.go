@@ -60,11 +60,12 @@ func (n *Node) look(ctx context.Context, k *looking, see visit) (over bool) {
 		p mesh.Peer
 		a *answer
 	}
+	defer load.asks(0)
 	results := make(chan result, 8)
 	open := map[string]bool{}
 	hedge := time.Duration(n.cfg.Hedge) * time.Millisecond
 	for {
-		room, next := load.fits(int64(len(open)+1)*askSize), false
+		room, next := load.asks(len(open)+1), false
 		if room {
 			var p mesh.Peer
 			if p, next = k.l.Next(); next {
@@ -82,6 +83,9 @@ func (n *Node) look(ctx context.Context, k *looking, see visit) (over bool) {
 					return false
 				}
 			}
+		}
+		if !next {
+			load.asks(len(open))
 		}
 		if !next && len(open) == 0 {
 			if room {

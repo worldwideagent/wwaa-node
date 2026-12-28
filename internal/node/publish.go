@@ -3,7 +3,9 @@ package node
 import (
 	"cmp"
 	"context"
+	"errors"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/worldwideagent/wwaa-node/internal/mesh"
@@ -16,8 +18,9 @@ type own struct {
 	keys []*ownKey
 	done bool // its publishing has begun, so it is no new record any more
 
-	kept map[string]time.Time // who answered `kept` or `known` for this revision: the last offer to it (MSH-035)
-	over map[string]bool      // of these, who answered a later lookup without the record. It is passed over until it returns it
+	kept     map[string]time.Time // who answered `kept` or `known` for this revision: the last offer to it (MSH-035)
+	over     map[string]bool      // of these, who answered a later lookup without the record. It is passed over until it returns it
+	declined map[string]bool      // who refused this revision at any of its keys
 
 	foreign bool // somebody else signed it, and the operator handed it over (MSH-035: anyone may offer a valid record)
 }
@@ -37,6 +40,8 @@ type ownKey struct {
 	waits   mesh.Waits      // when it is read back
 	then    map[string]bool // the contacts at the last lookup of this key
 	early   time.Time       // the last lookup that a new contact caused
+
+	again time.Time // nobody but busy nodes was there: no publishing before this instant
 }
 
 // newKey is a key at which nobody has the record yet.
@@ -66,10 +71,18 @@ type round struct {
 	next    *mesh.Peer    // the node whose offer did not fit any more
 	offers  int
 
+	first     *firstOfferState // offers before the lookup, and their two barriers
+	offered   map[string]bool  // contacts that already got a first offer of this revision
+	continued bool             // its one continuation before all other tasks was used
+
 	publish  bool            // it publishes the key, and does not only read it back
 	contacts map[string]bool // those of the node when the lookup began
 	returned int             // how many nodes returned the record
 }
+
+const (
+	firstOffers = 8 // so many take a new revision before its lookup
+)
 
 const (
 	roundLife  = time.Hour // what nobody has gone on with for so long begins again
@@ -331,9 +344,13 @@ func (n *Node) publishKey(ctx context.Context, o *own, k *ownKey, fresh bool) (o
 		n.mu.Unlock()
 		return true
 	}
-	r := k.round
+	r, newRound := k.round, false
 	if r == nil || now.Sub(r.begun) >= roundLife || now.Before(r.begun) {
-		r = &round{look: n.lookingFor(mesh.KeyOf(k.Kind, k.Value), []string{o.rec.Type}, mesh.Goal{}, 0), holders: map[string]string{}, other: map[string]mesh.Peer{}}
+		newRound = true
+		if !now.Before(k.again) {
+			k.again = time.Time{}
+		}
+		r = &round{look: n.lookingFor(mesh.KeyOf(k.Kind, k.Value), []string{o.rec.Type}, mesh.Goal{}, 0), holders: map[string]string{}, other: map[string]mesh.Peer{}, offered: map[string]bool{}}
 		k.round = r
 		if n.rules.long {
 			r.publish, r.contacts = fresh || !k.looked, map[string]bool{}
@@ -346,10 +363,23 @@ func (n *Node) publishKey(ctx context.Context, o *own, k *ownKey, fresh bool) (o
 		}
 	}
 	r.begun = now
-	n.mu.Unlock()
-	if load != nil && load.meet && !hidden {
+	meet := load != nil && load.meet
+	if meet {
 		load.meet = false
-		n.offerToMet(ctx, o, k, r)
+	}
+	first := r.first == nil && !o.foreign && !hidden && (newRound && !k.looked || meet)
+	n.mu.Unlock()
+	if first {
+		r.first = n.offerFirst(ctx, o, k, r)
+	}
+	if r.first != nil && !waitFirst(ctx, r.first.ready) {
+		return false
+	}
+	if first && n.replaced(o) { // while they were open, a newer revision or a withdrawal took its place
+		n.mu.Lock()
+		k.round = nil
+		n.mu.Unlock()
+		return true
 	}
 	if !n.look(ctx, r.look, func(p mesh.Peer, a *answer) (best uint64, found int, enough bool) {
 		n.mu.Lock()
@@ -369,6 +399,12 @@ func (n *Node) publishKey(ctx context.Context, o *own, k *ownKey, fresh bool) (o
 		return 0, found, false
 	}) || !n.meetOthers(ctx, r) {
 		return false
+	}
+	if r.first != nil && !waitFirst(ctx, r.first.done) {
+		return false
+	}
+	if n.onlyBusy(k, r) {
+		return true
 	}
 	if k.Kind == "id" && k.Value == n.self.ID && n.choose(r.look.l) {
 		if next, id := n.nowSays(o, k, r); next != nil {
@@ -398,8 +434,16 @@ func (n *Node) publishKey(ctx context.Context, o *own, k *ownKey, fresh bool) (o
 			r.placing.Kept(g)
 			continue
 		}
+		if r.offered[p.ID] { // a first offer, including a refusal, is not repeated after the lookup
+			continue
+		}
 		n.mu.Lock()
 		now = n.clock.Now()
+		if n.replacedLocked(o) {
+			k.round = nil
+			n.mu.Unlock()
+			return true
+		}
 		if !n.foreignActiveLocked(o, now) {
 			k.round = nil
 			n.pruneForeignLocked(now)
@@ -421,13 +465,25 @@ func (n *Node) publishKey(ctx context.Context, o *own, k *ownKey, fresh bool) (o
 		r.offers++
 		if g, ok := n.put(ctx, *p, offer); ok && !over {
 			r.placing.Kept(g)
-			r.holders[p.ID] = g
 			n.mu.Lock()
-			k.known[p.ID] = true
+			r.holders[p.ID], k.known[p.ID] = g, true // the first offers of another key read both
 			n.mu.Unlock()
 		}
 	}
 	return false
+}
+
+// onlyBusy tells whether a contact answered BUSY to its first offer and the lookup had no answer at all. Without the
+// offer the lookup would have asked that contact first. So the key does not count as published: it stays due, and its
+// turn comes again when that contact may be asked again (MSH-028).
+func (n *Node) onlyBusy(k *ownKey, r *round) bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if k.looked || k.again.IsZero() || len(r.holders) > 0 || len(r.look.l.Answerers()) > 0 {
+		return false
+	}
+	k.round = nil
+	return true
 }
 
 // choose gives a new node its region after the first lookup of its own id key that brought an answer (MSH-038), and tells
@@ -460,7 +516,8 @@ func (n *Node) nowSays(o *own, k *ownKey, r *round) (*own, *ownKey) {
 		}
 		for _, id := range next.keys {
 			if id.ListKey == k.ListKey {
-				next.done, id.busy, id.round, r.holders = true, true, r, map[string]string{}
+				next.done, id.busy, id.round, r.holders, r.offered = true, true, r, map[string]string{}, map[string]bool{}
+				k.round = nil
 				n.slotUsed(next, n.clock.Now())
 				return next, id
 			}
@@ -469,34 +526,224 @@ func (n *Node) nowSays(o *own, k *ownKey, r *round) (*own, *ownKey) {
 	return nil, nil
 }
 
-// offerToMet offers a record to the live contacts that cover its key, or whose region is not known, before the lookup of
-// the first publish after a start (MSH-036). The others would only fill their stores with it. That lookup can
-// use up what the action may move, because each node without a known pin signs its answer, and the offers would wait for
-// the next turn. The nodes that ask such a contact now find the newcomer at once. Who takes the record here gets no
-// second offer after the lookup.
-func (n *Node) offerToMet(ctx context.Context, o *own, k *ownKey, r *round) {
+// firstOfferState tells when the lookup may begin, and when all first offers have ended, so that the others can get
+// theirs.
+type firstOfferState struct {
+	ready, done chan struct{}
+}
+
+func waitFirst(ctx context.Context, ch <-chan struct{}) bool {
+	select {
+	case <-ch:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+// offerFirst offers a new revision to the contacts that answered within the last 24 hours, before its lookup (MSH-036).
+// Those who ask such a contact find it at once, also when many nodes have just vanished. The offers end with the action
+// and with the node.
+func (n *Node) offerFirst(ctx context.Context, o *own, k *ownKey, r *round) *firstOfferState {
+	state := &firstOfferState{ready: make(chan struct{}), done: make(chan struct{})}
+	ctx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(n.ctx, cancel)
 	n.mu.Lock()
-	met := n.metLocked(k)
-	n.mu.Unlock()
+	met, had := n.metLocked(k), 0
 	for _, p := range met {
-		load := purposeOf(ctx).load
-		offer := n.offerFor(o, p, load)
-		if offer.key = k; !load.whole(offer.size) {
+		if n.hasLocked(o, r, p.ID) {
+			had++
+		}
+	}
+	n.mu.Unlock()
+	if !n.startTask(func() {
+		defer stop()
+		defer cancel()
+		n.runFirstOffers(ctx, o, k, r, met, had, state)
+	}) {
+		stop()
+		cancel()
+		close(state.ready)
+		close(state.done)
+	}
+	return state
+}
+
+// firstOffer is one that is open.
+type firstOffer struct {
+	at   time.Time
+	slow bool // it counts no more among the 8
+	room *reserve
+}
+
+type firstOfferEnd struct {
+	id   string
+	kept bool
+}
+
+// runFirstOffers goes through the contacts in met until 8 of them have the revision. had is how many have it already.
+func (n *Node) runFirstOffers(ctx context.Context, o *own, k *ownKey, r *round, met []mesh.Peer, had int, state *firstOfferState) {
+	defer close(state.done)
+	begin := sync.OnceFunc(func() { close(state.ready) }) // the lookup waits no longer than one slow answer
+	defer begin()
+	ends := make(chan firstOfferEnd, len(met))
+	open, active, kept, patience := map[string]*firstOffer{}, 0, had, n.firstWait
+	quiet := func(f *firstOffer) {
+		if !f.slow {
+			f.slow, active = true, active-1
+		}
+	}
+	started := time.Now()
+	for {
+		for active+kept < firstOffers && len(met) > 0 && ctx.Err() == nil {
+			share := int64(min(firstOffers-active-kept, len(met))) // so that one offer with many records leaves room for the others
+			p := met[0]
+			room, full := n.startFirstOffer(ctx, o, k, r, p, share, ends)
+			if full && len(open) > 0 {
+				break // an open one can still give its room back, when nobody is there
+			}
+			if met = met[1:]; room != nil {
+				open[p.ID], active = &firstOffer{at: time.Now(), room: room}, active+1
+			}
+		}
+		now := time.Now()
+		if active == 0 || now.Sub(started) >= patience {
+			begin()
+		}
+		if len(open) == 0 {
 			return
 		}
-		r.offers++
-		if g, ok := n.put(ctx, p, offer); ok {
-			n.mu.Lock()
-			r.holders[p.ID], k.known[p.ID] = g, true
-			n.mu.Unlock()
+		var late <-chan time.Time
+		if active > 0 {
+			next := now.Add(patience)
+			for _, f := range open {
+				if at := f.at.Add(patience); !f.slow && at.Before(next) {
+					next = at
+				}
+			}
+			if at := started.Add(patience); at.After(now) && at.Before(next) {
+				next = at
+			}
+			late = time.After(time.Until(next))
+		}
+		select {
+		case e := <-ends:
+			quiet(open[e.id])
+			delete(open, e.id)
+			if e.kept {
+				kept++
+			}
+		case <-late:
+			for _, f := range open {
+				if time.Since(f.at) >= patience {
+					quiet(f)
+					f.room.free()
+				}
+			}
 		}
 	}
 }
 
-// metLocked gives the live contacts that get the first offer for a key. The caller holds mu.
+// startFirstOffer sends one first offer and gives its room, or nil when the node gets none: it has the revision or
+// refused it, or the offer does not fit into the action now. The last one is full.
+func (n *Node) startFirstOffer(ctx context.Context, o *own, k *ownKey, r *round, p mesh.Peer, share int64, ends chan<- firstOfferEnd) (room *reserve, full bool) {
+	n.mu.Lock()
+	out := n.firstOfferExcludedLocked(o, r, p.ID)
+	n.mu.Unlock()
+	if out {
+		return nil, false
+	}
+	purpose := purposeOf(ctx)
+	f := n.offerWithin(o, p, (purpose.load.left()-askSize)/share)
+	f.key = k
+	if purpose.kept = purpose.load.keep(f.size); purpose.kept == nil {
+		return nil, true
+	}
+	purpose.kept.answer = int64(len(f.records)) * resultSize
+	n.mu.Lock()
+	r.offered[p.ID], r.offers = true, r.offers+1
+	n.mu.Unlock()
+	if !n.startTask(func() {
+		group, kept := n.put(withPurpose(ctx, purpose), p, f)
+		purpose.kept.end()
+		n.mu.Lock()
+		if kept {
+			r.holders[p.ID], k.known[p.ID] = group, true
+		} else if !o.declined[p.ID] { // it did not answer the offer, so it may get one after the lookup
+			delete(r.offered, p.ID)
+			if again := n.busyUntil(p.ID); f.busy && (k.again.IsZero() || again.Before(k.again)) {
+				k.again = again
+			}
+		}
+		n.mu.Unlock()
+		ends <- firstOfferEnd{p.ID, kept}
+	}) {
+		purpose.kept.end()
+		return nil, false
+	}
+	return purpose.kept, false
+}
+
+// busyUntil gives the time from which a node that answered BUSY may be asked again. It is now, never zero, when that
+// node has asked this one since. The caller holds mu.
+func (n *Node) busyUntil(id string) time.Time {
+	now := n.clock.Now()
+	if s := n.silent[id]; s != nil && s.next.After(now) {
+		return s.next
+	}
+	return now
+}
+
+// firstOfferExcludedLocked tells whether a contact may not get this revision early. The caller holds mu.
+func (n *Node) firstOfferExcludedLocked(o *own, r *round, id string) bool {
+	now := n.clock.Now()
+	if c := n.table.Get(id); c == nil || !c.Recent(now) || !c.Due(now) {
+		return true
+	}
+	if n.replacedLocked(o) {
+		return true
+	}
+	if _, kept := o.kept[id]; kept || o.declined[id] {
+		return true
+	}
+	return n.hasLocked(o, r, id) || slices.ContainsFunc(o.keys, func(k *ownKey) bool { return k.refused[id] })
+}
+
+func (n *Node) replaced(o *own) bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.replacedLocked(o)
+}
+
+// replacedLocked tells whether a newer revision or a withdrawal has taken the place of this one. The caller holds mu.
+func (n *Node) replacedLocked(o *own) bool {
+	return !slices.ContainsFunc(n.records, func(x *own) bool { return x.rec == o.rec })
+}
+
+// hasLocked tells whether a contact has this revision, as far as this node knows. The caller holds mu.
+func (n *Node) hasLocked(o *own, r *round, id string) bool {
+	if _, kept := o.kept[id]; kept && !o.over[id] {
+		return true
+	}
+	if _, had := r.holders[id]; had {
+		return true
+	}
+	return slices.ContainsFunc(o.keys, func(k *ownKey) bool {
+		had := false
+		if k.round != nil {
+			_, had = k.round.holders[id]
+		}
+		return had || k.known[id]
+	})
+}
+
+// metLocked gives the eligible contacts in the order in which they were heard from, last first. The caller holds mu.
 func (n *Node) metLocked(k *ownKey) (met []mesh.Peer) {
-	for _, c := range n.table.Live(n.clock.Now()) {
-		if p := c.Peer(); p.Region == nil || p.Region.Contains(k.at) {
+	now := n.clock.Now()
+	contacts := n.table.Contacts()
+	slices.SortStableFunc(contacts, func(a, b *mesh.Contact) int { return b.Answered.Compare(a.Answered) })
+	for _, c := range contacts {
+		if p := c.Peer(); c.Recent(now) && c.Due(now) && (p.Region == nil || p.Region.Contains(k.at)) {
 			met = append(met, p)
 		}
 	}
@@ -508,7 +755,7 @@ func (n *Node) metLocked(k *ownKey) (met []mesh.Peer) {
 func (n *Node) enough(o *own, k *ownKey, r *round) bool {
 	n.mu.Lock()
 	before, copies, need := k.looked, len(r.holders), min(8, len(n.table.Contacts()))
-	k.looked, k.known = true, map[string]bool{}
+	k.looked, k.known, k.again = true, map[string]bool{}, time.Time{}
 	for id := range r.holders {
 		k.known[id] = true
 	}
@@ -596,11 +843,17 @@ type offer struct {
 	one     int   // the largest record with its evidence
 	records []*own
 	key     *ownKey // the key of the lookup, for the first record
+	busy    bool    // the answer was BUSY
 }
 
 // offerFor puts one own record into an offer. With -offer place,pack the other own records go with it, as far as the
 // node may list them and does not have them yet, and as far as MSH-021 and the limit of the action allow.
 func (n *Node) offerFor(o *own, p mesh.Peer, load *load) *offer {
+	return n.offerWithin(o, p, load.left())
+}
+
+// offerWithin is offerFor with so much room for the other own records.
+func (n *Node) offerWithin(o *own, p mesh.Peer, room int64) *offer {
 	if unlistedNode(o.rec) { // MSH-008: the record is not offered
 		return &offer{}
 	}
@@ -616,7 +869,7 @@ func (n *Node) offerFor(o *own, p mesh.Peer, load *load) *offer {
 			continue
 		}
 		more := sizeOf(x.rec.Obj)
-		if len(f.records) == wwap.MaxPutObjects || records+more > wwap.MaxPutBytes || f.size+int64(more+resultSize) > min(load.left(), wwap.MaxMessageBytes) {
+		if len(f.records) == wwap.MaxPutObjects || records+more > wwap.MaxPutBytes || f.size+int64(more+resultSize) > min(room, wwap.MaxMessageBytes) {
 			continue
 		}
 		f.records, f.size, records = append(f.records, x), f.size+int64(more+resultSize), records+more
@@ -648,14 +901,16 @@ func (n *Node) put(ctx context.Context, p mesh.Peer, f *offer) (group string, ke
 	}
 	purposeOf(ctx).load.one(f.one)
 	n.waitForNames(ctx, p.At)
-	for _, a := range p.At {
+	for i, a := range p.At {
 		free := false
-		if n.table.Now {
-			n.mu.Lock()
-			if c := n.table.Get(p.ID); c != nil && c.Used == a {
-				free = true
-			}
-			n.mu.Unlock()
+		n.mu.Lock()
+		if c := n.table.Get(p.ID); n.table.Now && c != nil && c.Used == a {
+			free = true
+		}
+		old := i > 0 && purposeOf(ctx).kept != nil && n.replacedLocked(f.records[0])
+		n.mu.Unlock()
+		if old { // a first offer, and the first address took its time
+			return "", false
 		}
 		ctx, att, ok := n.mayTry(ctx, a, p.ID, free)
 		if !ok {
@@ -663,6 +918,9 @@ func (n *Node) put(ctx context.Context, p mesh.Peer, f *offer) (group string, ke
 		}
 		said := purposeOf(ctx)
 		said.room = askSize
+		if said.kept != nil {
+			said.room = max(said.kept.answer, 1) // a longer answer ends at the limit
+		}
 		n.noteFirst("first_offer") // the offer goes out with this call, before the answer comes back
 		pins := n.pinsOf(p.ID, a.Address)
 		got, r, err := n.client.call(withPurpose(ctx, said), a.Address, "/wwap/v1/mesh/put", pins,
@@ -677,11 +935,15 @@ func (n *Node) put(ctx context.Context, p mesh.Peer, f *offer) (group string, ke
 			} else {
 				n.tried(att)
 			}
+			_, f.busy = isBusy(err)
 			n.busyFor(p.ID, err)
 			return "", false
 		}
 		if err != nil {
 			n.tried(att)
+			if errors.Is(err, errLimit) { // no room for this offer any more, whatever the address
+				return "", false
+			}
 			continue
 		}
 		if foreign(n, "put/answer", groupOf(a, r), r.body, false, func() { err = mesh.CheckResults(put, got) }) || err != nil {
@@ -715,7 +977,7 @@ func (n *Node) put(ctx context.Context, p mesh.Peer, f *offer) (group string, ke
 func (n *Node) hasCopy(o *own, p mesh.Peer) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if n.rules.long && o.kept != nil {
+	if o.kept != nil {
 		o.kept[p.ID] = n.clock.Now()
 	}
 	if !n.rules.pack || p.Region == nil || o.over[p.ID] {
@@ -732,7 +994,12 @@ func (n *Node) hasCopy(o *own, p mesh.Peer) {
 func (n *Node) refusedBy(f *offer, i int, p mesh.Peer) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	for _, k := range f.records[i].keys {
+	o := f.records[i]
+	if o.declined == nil {
+		o.declined = map[string]bool{}
+	}
+	o.declined[p.ID] = true
+	for _, k := range o.keys {
 		if i == 0 && k == f.key || p.Region != nil && p.Region.Contains(k.at) {
 			k.refused[p.ID] = true
 		}
@@ -829,11 +1096,17 @@ func (n *Node) slotUsed(o *own, now time.Time) {
 	}
 }
 
-// turnOf is one action for a key that nextKey, or publishSoon, has marked as busy.
+// turnOf is one action for a key that nextKey, or publishSoon, has marked as busy. Its first offers end with it. When it
+// is full before the lookup of a new revision has ended, the next action goes on with this key, once in each round.
 func (n *Node) turnOf(ctx context.Context, o *own, k *ownKey, fresh bool) (over bool) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	over = n.publishKey(as(ctx, "publish", "timer"), o, k, fresh)
 	n.mu.Lock()
 	k.busy = false
+	if r := k.round; !over && ctx.Err() == nil && r != nil && r.first != nil && !k.looked && !r.continued && n.continueKey == nil {
+		r.continued, n.continueKey = true, k
+	}
 	n.mu.Unlock()
 	return over
 }
@@ -876,7 +1149,28 @@ func (n *Node) nearlyDue(now time.Time) (o *own, best *ownKey) {
 
 // keyDue tells whether task 1 has work with a key (MSH-035).
 func (n *Node) keyDue(k *ownKey, contacts []string, now time.Time) bool {
+	if n.keyWaits(k, now) {
+		return false
+	}
 	return k.round != nil || !k.looked || k.waits.Due(now) || mesh.LooksAgain(len(k.known), k.then, contacts, k.early, now)
+}
+
+// keyWaits tells whether a key waits for a contact that answered BUSY to its first offer (onlyBusy). It waits no longer
+// when that contact has asked this node, or when another one may be asked. The caller holds mu.
+func (n *Node) keyWaits(k *ownKey, now time.Time) bool {
+	return !k.looked && now.Before(k.again) && !slices.ContainsFunc(n.table.Contacts(), func(c *mesh.Contact) bool {
+		s := n.silent[c.ID]
+		return c.Due(now) && (s == nil || !now.Before(s.next))
+	})
+}
+
+// goesOn tells whether the next action goes on with an interrupted key. The caller holds mu.
+func (n *Node) goesOn() bool {
+	k := n.continueKey
+	if k != nil && (k.busy || !slices.ContainsFunc(n.records, func(o *own) bool { return slices.Contains(o.keys, k) })) {
+		n.continueKey = nil // it was replaced, or somebody is at it
+	}
+	return n.continueKey != nil
 }
 
 // keysDue tells whether task 1 has work.
@@ -915,6 +1209,17 @@ func (n *Node) nextKey(fresh bool) (o *own, best *ownKey) {
 	first := func(a, b bool) int { return map[bool]int{true: 1}[b] - map[bool]int{true: 1}[a] }
 	now, contacts := n.clock.Now(), n.contactIDs()
 	n.pruneForeignLocked(now)
+	if n.continueKey != nil {
+		k := n.continueKey
+		n.continueKey = nil
+		for _, x := range n.records {
+			for _, candidate := range x.keys {
+				if candidate == k && !candidate.busy {
+					return x, candidate
+				}
+			}
+		}
+	}
 	order := func(a, b *ownKey) int {
 		if fresh && n.rules.long {
 			return cmp.Or(len(a.known)+len(a.refused)-len(b.known)-len(b.refused), first(a.round != nil, b.round != nil), a.last.Compare(b.last))
@@ -932,7 +1237,7 @@ func (n *Node) nextKey(fresh bool) (o *own, best *ownKey) {
 			continue
 		}
 		for _, k := range x.keys {
-			if n.rules.long && !fresh && !n.keyDue(k, contacts, now) {
+			if n.keyWaits(k, now) || n.rules.long && !fresh && !n.keyDue(k, contacts, now) {
 				continue
 			}
 			// The records of this node come first, so that thousands of others do not hold them up.

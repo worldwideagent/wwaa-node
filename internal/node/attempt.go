@@ -6,6 +6,7 @@ import (
 	"maps"
 	"math"
 	"net/netip"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -21,6 +22,7 @@ type purpose struct {
 	allowed *allowed   // the permission for one attempt
 	load    *load      // of the background action, or nil
 	room    int64      // the most that this answer needs, 0 when it is an object, which is always sent whole
+	kept    *reserve   // the room that this question was given beforehand, or nil
 }
 
 // allowed is the moment at which the limit for a host was asked. It counts for one connection only.
@@ -150,6 +152,9 @@ type load struct {
 	limit          int64 // what the action may move, 0 without a limit
 	meet           bool  // this is the first publish after the first contact: it offers the record before its lookup
 	bytes, largest atomic.Int64
+	reserved       atomic.Int64 // room for offers that go out at the same time and are not counted in bytes yet
+	reserveMu      sync.Mutex   // makes checking and counting one step
+	asking         int64        // room for the open questions of the lookup, under reserveMu
 	region         atomic.Int64 // the i of the N(i) that was checked, or -1
 }
 
@@ -171,19 +176,124 @@ func (l *load) left() int64 {
 	if l == nil || l.limit == 0 {
 		return math.MaxInt64
 	}
-	return l.limit - l.bytes.Load()
+	l.reserveMu.Lock() // a body that leaves moves from one counter to the other
+	defer l.reserveMu.Unlock()
+	return l.leftLocked()
 }
+
+func (l *load) leftLocked() int64 { return l.limit - l.bytes.Load() - l.reserved.Load() }
 
 // fits tells whether so many more bytes stay within the limit.
 func (l *load) fits(size int64) bool { return size <= l.left() }
 
 // whole is the same for one object, or one record with its evidence, which is always sent whole. As the first thing of
 // an action it may go above the limit, but never on top of others.
-func (l *load) whole(size int64) bool { return l.fits(size) || l != nil && l.bytes.Load() == 0 }
+func (l *load) whole(size int64) bool {
+	return l.fits(size) || l != nil && l.bytes.Load() == 0 && l.reserved.Load() == 0
+}
+
+// reserve is the room of one offer that goes out while others do. What is sent is counted in bytes and leaves the
+// reserve at that moment, so nothing counts twice.
+type reserve struct {
+	load   *load
+	size   int64 // what is left of it, under load.reserveMu
+	answer int64 // the room that the answer needs
+	sent   bool  // something has left the machine
+}
+
+// asks is fits for so many open questions of the lookup at once. It holds their room against first offers that are still
+// to begin.
+func (l *load) asks(k int) bool {
+	if l == nil || l.limit == 0 {
+		return true
+	}
+	l.reserveMu.Lock()
+	defer l.reserveMu.Unlock()
+	if int64(k)*askSize > l.leftLocked() {
+		return false
+	}
+	l.asking = int64(k) * askSize
+	return true
+}
+
+// keep is fits for one of several offers at the same time, and nil when there is no room. Such an offer comes before the
+// lookup, or beside its open questions, so it never goes above the limit.
+func (l *load) keep(size int64) *reserve {
+	if l == nil || l.limit == 0 {
+		return &reserve{}
+	}
+	l.reserveMu.Lock()
+	defer l.reserveMu.Unlock()
+	if size > l.leftLocked()-l.asking {
+		return nil
+	}
+	l.reserved.Add(size)
+	return &reserve{load: l, size: size}
+}
+
+// sent counts a body that begins to leave, and takes it from the reserve that it had. It is false when the reserve and
+// the action together have no room for it and its answer: an earlier address used the room, or free gave it back.
+func (l *load) sent(k int, r *reserve) bool {
+	if r == nil || r.load == nil {
+		l.add(k)
+		return true
+	}
+	l.reserveMu.Lock()
+	defer l.reserveMu.Unlock()
+	if more := int64(k) + r.answer - r.size; more > 0 {
+		if more > l.leftLocked()-l.asking {
+			return false
+		}
+		r.size += more
+		l.reserved.Add(more)
+	}
+	r.sent = true
+	r.takeLocked(k)
+	return true
+}
+
+// got counts a part of an answer. It leaves the reserve of its offer in the same step.
+func (l *load) got(k int, r *reserve) {
+	if r == nil || r.load == nil {
+		l.add(k)
+		return
+	}
+	l.reserveMu.Lock()
+	defer l.reserveMu.Unlock()
+	r.takeLocked(k)
+}
+
+func (r *reserve) takeLocked(k int) {
+	part := min(int64(k), r.size)
+	r.size -= part
+	r.load.bytes.Add(int64(k))
+	r.load.reserved.Add(-part)
+}
+
+// end gives back what was not used.
+func (r *reserve) end() { r.giveBack(false) }
+
+// free gives the room back when nothing has left the machine yet. The offer may still go on, if sent finds room then.
+func (r *reserve) free() { r.giveBack(true) }
+
+func (r *reserve) giveBack(unsent bool) {
+	if r.load == nil {
+		return
+	}
+	r.load.reserveMu.Lock()
+	defer r.load.reserveMu.Unlock()
+	if unsent && r.sent {
+		return
+	}
+	r.load.reserved.Add(-r.size)
+	r.size = 0
+}
 
 func (l *load) add(k int) {
 	if l != nil {
+		l.reserveMu.Lock()
 		l.bytes.Add(int64(k))
+		l.reserveMu.Unlock()
 	}
 }
 

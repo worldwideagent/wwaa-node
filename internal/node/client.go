@@ -358,6 +358,21 @@ func (c *Client) http(base string, pins []string) *http.Client {
 	return h
 }
 
+// leaving is a body that asks for its room when a connection is there and the first byte is wanted.
+type leaving struct {
+	begin func() bool
+	body  *bytes.Reader
+}
+
+func (l *leaving) Read(b []byte) (int, error) {
+	if !l.begin() {
+		return 0, errLimit
+	}
+	return l.body.Read(b)
+}
+
+func (l *leaving) Close() error { return nil }
+
 // do sends one request. wait is the time that the other side may hold the question open.
 func (c *Client) do(ctx context.Context, method, base, path string, pins []string, body []byte, wait time.Duration) (*reply, error) {
 	if u, err := url.Parse(base); err != nil || u.Scheme != "https" || u.RawQuery != "" || u.User != nil {
@@ -375,7 +390,10 @@ func (c *Client) do(ctx context.Context, method, base, path string, pins []strin
 	quiet := time.AfterFunc(silence+wait, func() { early(); cancel() })
 	defer quiet.Stop()
 	out, load, room := &reply{}, purposeOf(ctx).load, purposeOf(ctx).room
-	load.add(len(body))
+	kept := purposeOf(ctx).kept
+	if kept == nil {
+		load.add(len(body))
+	}
 	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: func(i httptrace.GotConnInfo) {
 		if ap, err := netip.ParseAddrPort(i.Conn.RemoteAddr().String()); err == nil {
 			out.ip = ap.Addr().Unmap()
@@ -384,6 +402,12 @@ func (c *Client) do(ctx context.Context, method, base, path string, pins []strin
 	r, err := http.NewRequestWithContext(ctx, method, base+path, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
+	}
+	if kept != nil { // it counts when it leaves, not when nobody is there
+		r.GetBody = func() (io.ReadCloser, error) { // net/http may send it once more over a new connection
+			return &leaving{sync.OnceValue(func() bool { return load.sent(len(body), kept) }), bytes.NewReader(body)}, nil
+		}
+		r.Body, _ = r.GetBody()
 	}
 	if method == http.MethodPost {
 		r.Header.Set("Content-Type", "application/json")
@@ -410,7 +434,7 @@ func (c *Client) do(ctx context.Context, method, base, path string, pins []strin
 	for {
 		quiet.Reset(more)
 		k, err := resp.Body.Read(part)
-		load.add(k)
+		load.got(k, kept)
 		b.Write(part[:k])
 		if b.Len() > wwap.MaxMessageBytes {
 			return nil, &wwap.Error{Code: wwap.TooLarge, Msg: "answer"}
