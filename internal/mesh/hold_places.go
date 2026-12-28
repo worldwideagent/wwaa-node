@@ -24,6 +24,8 @@ const (
 	identityBytes  = 4 << 20 // evidence of one identity, of which half can be delegations
 )
 
+const directoryMaxListings = 1048576 // ceiling for a directory's current listing set (MSH-039, MSH-041)
+
 // places decides under which keys a record gets a place, and who has to leave. old
 // are the records of the same slot that it replaces. The other keys are taken out of
 // the record. It is refused with BUSY when it gets no place at all.
@@ -77,10 +79,21 @@ func (h *Holder) placeAt(it *item, old []*item, k ListKey, now time.Time) (loser
 		}
 		list = slices.DeleteFunc(slices.Clone(list), func(x *item) bool { return slices.Contains(losers, x) })
 	}
-	if countSlots(list, other) < h.keyPlaces { // MSH-039: a contradiction counts as one
+	// Exempt directory-held listing sets from MSH-039's 1,024-per-key cap up to 1,048,576,
+	// retaining per-issuer, topic group fairness, storage limits, and BUSY.
+	keyCap := h.keyPlaces
+	if h.Directory && it.Type == "wwap.listing" && k.Kind != "id" {
+		if !must && len(old) == 0 {
+			if a := h.arrivals["wwap.listing"]; a != nil && len(a.items)-a.dead >= directoryMaxListings {
+				return nil, false
+			}
+		}
+		keyCap = directoryMaxListings
+	}
+	if countSlots(list, other) < keyCap { // MSH-039: a contradiction counts as one
 		return losers, true
 	}
-	if !h.Now && !must && it.From != "" && countSlots(list, func(x *item) bool { return x.From == it.From && other(x) }) >= max(1, h.keyPlaces/senderPlaces) {
+	if !h.Now && !must && it.From != "" && countSlots(list, func(x *item) bool { return x.From == it.From && other(x) }) >= max(1, keyCap/senderPlaces) {
 		return nil, false // a full key gives nobody more for asking often
 	}
 	x := h.loser(list, it, k, now, must)
@@ -153,7 +166,7 @@ func (h *Holder) crowded(it *item, list []*item, k ListKey, now time.Time) (lose
 			slots = append(slots, s)
 		}
 		s.items = append(s.items, x)
-		s.own = s.own || x.Own
+		s.own = s.own || x.Own || h.reserved(x, now)
 		if t := x.since(k); t.Before(s.since) || t.Equal(s.since) && x.Pos < s.pos {
 			s.since, s.pos = t, x.Pos
 		}
@@ -284,7 +297,7 @@ type slotGroup struct {
 	stays  bool
 }
 
-func groupSlots(all []*item, k ListKey, it *item, must bool) []*slotGroup {
+func (h *Holder) groupSlots(all []*item, k ListKey, it *item, now time.Time, must bool) []*slotGroup {
 	byName := map[string]*slotGroup{}
 	var out []*slotGroup
 	for _, x := range all {
@@ -299,7 +312,7 @@ func groupSlots(all []*item, k ListKey, it *item, must bool) []*slotGroup {
 			out = append(out, s)
 		}
 		s.items = append(s.items, x)
-		s.stays = s.stays || x.Own || must && x == it
+		s.stays = s.stays || x.Own || h.reserved(x, now) || must && x == it
 		if x == it {
 			s.rep = it
 		}
@@ -366,7 +379,7 @@ func groupTiers(slots []*slotGroup) [][]*slotGroup {
 // With must, the new record is not the loser. nil says that everybody stays.
 func (h *Holder) loser(list []*item, it *item, k ListKey, now time.Time, must bool) *item {
 	all := append(slices.Clone(list), it)
-	slots := groupSlots(all, k, it, must)
+	slots := h.groupSlots(all, k, it, now, must)
 	pick := func(part []*slotGroup) *item {
 		part = slices.Clone(part)
 		slices.SortFunc(part, func(a, b *slotGroup) int {

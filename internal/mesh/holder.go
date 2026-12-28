@@ -160,6 +160,9 @@ type Holder struct {
 	// Directory: this node has the role `directory` and holds listings of the whole
 	// space (MSH-041).
 	Directory bool
+	// Reserved reports whether name has an active storage promise (such as a
+	// directory wwap.held receipt) and must not be evicted before it ends.
+	Reserved func(name string, now time.Time) bool
 	// Now follows the current mesh.md rules for the holder (set from Config.Final in node.Open).
 	Now bool
 	// SyncEvery is the longest time between a change and the disk. 0 means one second
@@ -895,6 +898,19 @@ func (it *item) returns(now time.Time) bool {
 func (h *Holder) Has(name string) bool {
 	it := h.items[name]
 	return it != nil && it.returns(h.last)
+}
+
+// RightOf gives the instant until which the signer of a held record has the right (MSH-007).
+func (h *Holder) RightOf(name string) time.Time {
+	it := h.items[name]
+	if it == nil || !it.returns(h.last) {
+		return time.Time{}
+	}
+	return it.Right
+}
+
+func (h *Holder) reserved(it *item, now time.Time) bool {
+	return h.Reserved != nil && h.Reserved(it.Name, now)
 }
 
 // Get gives the exact bytes of one object by its name (MSH-021).

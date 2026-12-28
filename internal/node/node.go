@@ -35,6 +35,7 @@ type Config struct {
 	MaxBytes                                            int64
 	MaxRecords, Hedge, Keys                             int
 	BootWait, OwnName, Unlisted, Real, Events           bool
+	Directory                                           bool // off by default: enable directory set reconciliation, heads, proofs, and receipts
 	NoPins                                              bool // test only: the own node record names no pin (MSH-026, point 3)
 	Out                                                 io.Writer
 }
@@ -125,6 +126,7 @@ type Node struct {
 	alarm        string
 	arrived      chan struct{} // closed when a new record arrives
 	attemptAfter time.Duration // monotonic deadline for first attempt after network return (MSH-028)
+	dir          *dirState     // non-nil only when cfg.Directory is true
 }
 
 // info is what the node remembers about another node beside the table.
@@ -274,6 +276,13 @@ func Open(cfg Config) (*Node, error) {
 	if !n.choosing { // the answers name the region of the present node record (MSH-019)
 		n.hold.SetRegion(n.table.Own())
 	}
+	n.hold.Directory = cfg.Directory
+	if cfg.Directory {
+		if err := n.initDirectory(now); err != nil {
+			_ = n.hold.Close()
+			return nil, err
+		}
+	}
 	n.server = newServer(n)
 	return n, nil
 }
@@ -398,6 +407,9 @@ func (n *Node) save() error {
 	}
 	if err == nil {
 		err = writeFileMode(n.file(), b, n.cfg.Real)
+	}
+	if err == nil && n.dir != nil {
+		err = n.saveDirectory()
 	}
 	if err != nil {
 		n.fail("STORE", err)

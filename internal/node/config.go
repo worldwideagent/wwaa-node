@@ -28,6 +28,7 @@ type FileConfig struct {
 	MaxRecords         int      `json:"max_records"`
 	MaxBytes           int64    `json:"max_bytes"`
 	QuestionsPerSecond float64  `json:"questions_per_second"`
+	Directory          bool     `json:"directory,omitempty"`
 }
 
 func SaveConfig(dir string, c FileConfig) error {
@@ -66,7 +67,7 @@ func (c FileConfig) NodeConfig(dir string, events bool, out io.Writer) Config {
 	return Config{Name: c.Name, Mesh: c.Mesh, Dir: dir, Listen: c.Listen, Addresses: c.Addresses, Suite: "slh-dsa-shake-128s",
 		Final: true, Real: true, BootWait: true, Speed: 1, Unlisted: len(c.Addresses) == 0, // nobody can reach it, so nobody has to find it (MSH-008)
 		Rate: c.QuestionsPerSecond, MaxRecords: c.MaxRecords, MaxBytes: c.MaxBytes,
-		Hedge: 300, Events: events, Out: out}
+		Hedge: 300, Directory: c.Directory, Events: events, Out: out}
 }
 
 // JoinName reads only the mesh name. Init stores the original file for the first run.

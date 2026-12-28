@@ -64,6 +64,11 @@ func newServer(n *Node) *server {
 	mux.HandleFunc("POST /wwap/v1/mesh/find", s.find)
 	mux.HandleFunc("GET /wwap/v1/mesh/objects/{algorithm}/{hex}", s.get)
 	mux.HandleFunc("POST /wwap/v1/mesh/put", s.put)
+	if n.cfg.Directory {
+		mux.HandleFunc("GET /wwap/v1/mesh/directory/head", s.directoryHead)
+		mux.HandleFunc("POST /wwap/v1/mesh/directory/proof", s.directoryProof)
+		mux.HandleFunc("POST /wwap/v1/mesh/directory/heads", s.directoryHeads)
+	}
 	s.http = &http.Server{Handler: n.trackHTTP(mux), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 60 * time.Second, WriteTimeout: 120 * time.Second,
 		IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384, ErrorLog: log.New(io.Discard, "", 0),
 		BaseContext: func(net.Listener) context.Context { return n.ctx },
@@ -320,6 +325,9 @@ func (s *server) answerFind(w http.ResponseWriter, r *http.Request) (obj, error)
 	address, group := remote(r)
 	if err := s.take("find", address, group, n.cfg.Rate); err != nil {
 		return nil, err
+	}
+	if n.cfg.Directory && isReconcileFind(b) {
+		return s.answerReconcileFind(r, b, address, group)
 	}
 	var m *wwap.Message
 	if foreign(n, "find/parse", group, b, false, func() { m, err = wwap.ParseMessage(b, "wwap.find", 0) }) {
@@ -605,6 +613,13 @@ func (s *server) answerPut(w http.ResponseWriter, r *http.Request) (obj, error) 
 	list := make([]any, 0, len(results))
 	for _, x := range results {
 		list = append(list, obj{"name": x.Name, "status": x.Status, "code": text(x.Code), "known": text(x.Known)})
+	}
+	if s.n.cfg.Directory && p.Receipt {
+		heldObj, heldEv, err := s.answerDirectoryPutReceipt(p, results, now)
+		if err != nil {
+			return nil, err
+		}
+		return obj{"results": list, "held": heldObj, "evidence": heldEv}, nil
 	}
 	return obj{"results": list, "held": nil, "evidence": emptyEvidence()}, nil
 }

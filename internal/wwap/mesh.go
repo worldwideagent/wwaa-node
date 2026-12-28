@@ -30,7 +30,7 @@ const SlotLife = 90 * day
 // Slotted tells whether records of a type are replaced by revisions (MSH-006).
 func Slotted(recordType string) bool {
 	switch recordType {
-	case "wwap.node", "wwap.listing", "wwap.feed", "wwap.held", "wwap.sealing-key":
+	case "wwap.node", "wwap.listing", "wwap.feed", "wwap.held", "wwap.sealing-key", "wwap.directory-head":
 		return true
 	}
 	return false

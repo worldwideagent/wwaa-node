@@ -97,6 +97,7 @@ func (c *Config) Flags(f *flag.FlagSet) {
 	f.StringVar(&c.Paths, "paths", "", "any, or every: a lookup of one slot also waits until each of its paths has reached a node that covers the key, or 32 nodes were asked (default any)")
 	f.StringVar(&c.Waits, "waits", "", "short: every key once an hour at first, and copying, checks and `near` at every turn. long: each key, contact and neighbour region has waits of its own, up to 8 hours (default short)")
 	f.BoolVar(&c.Final, "final", false, "stands for -intake record -attempts asked -quick 12,met,now -offer place,pack -again timer -paths every -waits long. A switch that is given too has the last word")
+	f.BoolVar(&c.Directory, "directory", false, "run as a directory: reconcile listing sets, issue held receipts, and sign directory heads and proofs (default false)")
 }
 
 // switched is what the event `start` says about the rules of this run.
