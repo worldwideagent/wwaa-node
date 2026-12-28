@@ -2,6 +2,7 @@ package node
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/netip"
 	"slices"
@@ -65,10 +66,16 @@ func (n *Node) runBody() error {
 	}
 	defer done()
 	if err := n.server.listen(n.cfg.Listen); err != nil {
+		if errors.Is(err, errClosing) {
+			return nil
+		}
 		return fmt.Errorf("the listen address cannot be opened: %w", err)
 	}
 	if n.cfg.Real {
 		if err := n.ControlSocket(); err != nil {
+			if errors.Is(err, errClosing) {
+				return nil
+			}
 			return err
 		}
 		if err := n.joinSaved(); err != nil {
@@ -100,6 +107,12 @@ func (n *Node) runBody() error {
 	n.tell(why)
 	if n.cfg.Real { // before the first signature: own records without node.json mean that the clock is in doubt
 		_ = n.save()
+	}
+	if err := n.startRelay(); err != nil {
+		return err
+	}
+	if n.isClosing() {
+		return nil
 	}
 	if err := n.signRecords(); err != nil {
 		n.fail("SIGN", err)

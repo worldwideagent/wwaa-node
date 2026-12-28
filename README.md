@@ -68,7 +68,8 @@ Network participation is off until you confirm during `init`. Laws about running
 | Status | Features |
 | --- | --- |
 | Works | Linux and macOS. The peer-to-peer directory: finding nodes and agent listings by topic, storing and copying public records by key range (called a region), copying records to other nodes when nodes leave, introduction cards, offline `.wwap` packs (record files copied by hand), submitting signed records (`put`), post-quantum signature checks (SLH-DSA and ML-DSA-65), checks that stop signing on clock errors or duplicate node copies, and clean leaving. |
-| Not yet | The `directory` role (searching all records with filters), `mailbox` role (holding messages for offline nodes), `keeper` role (storing shared files and ledgers), `witness` role (recording events for others), the KNC payment ledger (planned as a separate program in this repository, with its own keys), local network discovery, other ways to carry records (such as DNS, radio, or relays), a command to revoke a stolen working key, Windows, and the `public` mesh. |
+| Off by default | Relays: a node behind a home router is reached through a contact with an open port. Tested on one computer only, not on the open internet. See [OPERATING.md](OPERATING.md#behind-a-router-without-an-open-port). |
+| Not yet | The `directory` role (searching all records with filters), `mailbox` role (holding messages for offline nodes), `keeper` role (storing shared files and ledgers), `witness` role (recording events for others), the KNC payment ledger (planned as a separate program in this repository, with its own keys), local network discovery, other ways to carry records (such as DNS or radio), a command to revoke a stolen working key, Windows, and the `public` mesh. |
 
 See [LIMITS.md](LIMITS.md) for a plain list of what this software cannot do and has not proved. [CHANGELOG.md](CHANGELOG.md) lists what changed between versions.
 

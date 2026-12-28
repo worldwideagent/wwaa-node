@@ -718,3 +718,38 @@ func TestPutTellsWhatWasRefused(t *testing.T) {
 		t.Fatalf("%v: %s", err, out)
 	}
 }
+
+// status names the relays of this node, and what it does as a relay.
+func TestStatusNamesRelays(t *testing.T) {
+	const none, client = "relay", "No address is published"
+	for _, c := range []struct {
+		name string
+		more string
+		has  []string
+		not  []string
+	}{
+		{"both settings off", `{}`, []string{client}, []string{none}},
+		{"no place at a relay yet", `{"reservations": []}`, []string{client}, []string{none}},
+		{"behind a relay", `{"reservations": [{"address": "https://192.0.2.1:8443", "until": "2030-01-01T00:00:00Z"}]}`,
+			[]string{"through the relay https://192.0.2.1:8443, for now until 2030-01-01T00:00:00Z"}, []string{client}},
+		{"a relay", `{"publishes_address": true, "addresses": ["https://192.0.2.1:8443"], "relay": {"reservations": 5, "circuits": 2}}`,
+			[]string{"This node is a relay: circuits 2, reservations 5"}, []string{client}},
+	} {
+		var s map[string]any
+		if err := json.Unmarshal([]byte(c.more), &s); err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		printStatus(&out, s)
+		for _, x := range c.has {
+			if !strings.Contains(out.String(), x) {
+				t.Errorf("%s: %q is missing in\n%s", c.name, x, out.String())
+			}
+		}
+		for _, x := range c.not {
+			if strings.Contains(out.String(), x) {
+				t.Errorf("%s: %q is in\n%s", c.name, x, out.String())
+			}
+		}
+	}
+}

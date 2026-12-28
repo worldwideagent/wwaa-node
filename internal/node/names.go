@@ -138,7 +138,8 @@ func isLiteral(host string) bool { _, err := netip.ParseAddr(host); return err =
 
 // usable tells which addresses this node can use. Without -dns it resolves no names.
 func (n *Node) usable(a mesh.Address) bool {
-	return mesh.Usable(a) && (n.names != nil || isLiteral(mesh.HostOf(a.Binding, a.Address)))
+	host := mesh.HostOf(a.Binding, a.Address)
+	return (mesh.Usable(a) || n.cfg.UseRelay && a.Binding == mesh.RelayBinding && host != "") && (n.names != nil || isLiteral(host))
 }
 
 // locate gives the IP address behind a locator, or an invalid one when it cannot be used or is not known now. For a

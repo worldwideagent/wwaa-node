@@ -101,6 +101,9 @@ type Table struct {
 	// that resolves no names leaves out the addresses with a name, or strangers fill
 	// its turns with them.
 	Usable func(Address) bool
+	// NoWay tells that a node stands only behind relays whose keys are not known yet. As a candidate it is not tried, and that
+	// is no attempt. Its node record brings the keys. nil stands for never.
+	NoWay func(Peer) bool
 
 	// Now follows the current mesh.md rules for candidates and attempts (set from Config.Final in node.Open). It is not stored.
 	Now        bool
@@ -333,7 +336,17 @@ func (t *Table) put(list int, c *Contact) {
 	t.places[list].add(c)
 	t.aged = insertByAge(t.aged, c)
 	t.contacts[c.ID] = c
-	t.groups[c.Group]++
+	t.count(c, 1)
+}
+
+// count adds a contact to its address group, or takes it out. One that is reached through a relay adds none (MSH-027).
+func (t *Table) count(c *Contact, by int) {
+	if c.Used.Binding == RelayBinding {
+		return
+	}
+	if t.groups[c.Group] += by; t.groups[c.Group] <= 0 {
+		delete(t.groups, c.Group)
+	}
 }
 
 func insertByAge(list []*Contact, c *Contact) []*Contact {
@@ -349,9 +362,7 @@ func (t *Table) remove(c *Contact) {
 		delete(t.places, list)
 	}
 	delete(t.contacts, c.ID)
-	if t.groups[c.Group]--; t.groups[c.Group] <= 0 {
-		delete(t.groups, c.Group)
-	}
+	t.count(c, -1)
 }
 
 // lose makes a contact a former contact (MSH-029).
@@ -397,13 +408,11 @@ func (t *Table) SetRegion(own *Region) {
 	all := t.Contacts()
 	t.clear(own)
 	for _, c := range all { // the group limit looks at all of them
-		t.groups[c.Group]++
+		t.count(c, 1)
 	}
 	for _, c := range all {
 		placed := t.place(c)
-		if t.groups[c.Group]--; t.groups[c.Group] <= 0 {
-			delete(t.groups, c.Group)
-		}
+		t.count(c, -1)
 		if !placed {
 			t.former.add(c)
 		}
@@ -507,6 +516,9 @@ func (t *Table) sourcesOf(id string) []string {
 func (t *Table) holds(id string) bool {
 	return t.known(id) != nil || t.named[id] != nil || t.aside[id] != nil || t.kept[id] != nil
 }
+
+// Knows is holds for the caller of this package.
+func (t *Table) Knows(id string) bool { return t.holds(id) }
 
 func (t *Table) addSource(id, source string) {
 	if c := t.known(id); c != nil {
@@ -785,7 +797,7 @@ func (t *Table) Proven(c Contact, now time.Time) (placed bool) {
 	c.Answered, c.Fails, c.Unanswered, c.Retry = now, nil, 0, time.Time{}
 	if c.IP.IsValid() {
 		if t.Now {
-			t.ProvedHostAt(c.IP, c.Used.Address, c.ID, now)
+			t.ProvedHostAt(c.IP, AttemptKey(c.Used, c.ID), c.ID, now)
 		} else {
 			t.hosts.Attempted(HostKey(c.IP), true, now)
 		}
@@ -912,6 +924,11 @@ func (t *Table) NetworkReturned(now time.Time) {
 	}
 }
 
+// standsAt tells whether a contact is itself at a host. A relay stands there for others, so it says nothing about them.
+func (t *Table) standsAt(c *Contact, host string) bool {
+	return c.Used.Binding != RelayBinding && c.IP.IsValid() && t.hostKey(c.IP) == host
+}
+
 // Heard ends the waits for a host from which a connection came (MSH-028): that of a
 // contact at its proven address, and that of an address that a person gave. The source
 // address of a TCP connection cannot be invented, so nobody can use this to send the
@@ -921,14 +938,14 @@ func (t *Table) Heard(host string, now time.Time) {
 		host = t.hostKey(ip)
 	}
 	for _, c := range t.contacts {
-		if c.IP.IsValid() && t.hostKey(c.IP) == host {
+		if t.standsAt(c, host) {
 			c.Retry = time.Time{}
 		}
 	}
 	for _, c := range t.candidates {
 		if c.given(now) && slices.ContainsFunc(c.At, func(a Address) bool {
 			ip, err := netip.ParseAddr(HostOf(a.Binding, a.Address))
-			return err == nil && t.hostKey(ip) == host
+			return err == nil && a.Binding != RelayBinding && t.hostKey(ip) == host
 		}) {
 			c.Next = time.Time{}
 		}
@@ -942,7 +959,7 @@ func (t *Table) AtHost(host string) *Contact {
 	}
 	var one *Contact
 	for _, c := range t.contacts {
-		if c.IP.IsValid() && t.hostKey(c.IP) == host {
+		if t.standsAt(c, host) {
 			if one != nil {
 				return nil
 			}
@@ -1303,7 +1320,7 @@ func (t *Table) nextCandidateNow(now time.Time) (Peer, bool) {
 			waits[c.ID] = true
 			continue
 		}
-		if !t.wanted(c) || !t.hostOK(c, now) {
+		if !t.wanted(c) || !t.hostOK(c, now) || t.NoWay != nil && t.NoWay(c.Peer) {
 			noPlace[c.ID] = true
 		}
 	}
@@ -1487,7 +1504,7 @@ func (t *Table) someHost(c *Candidate, ok func(host, addr string) bool) bool {
 		if err != nil {
 			return true
 		}
-		return ok(t.hostKey(ip), a.Address)
+		return ok(t.hostKey(ip), AttemptKey(a, c.ID))
 	})
 }
 
@@ -1590,7 +1607,7 @@ func (t *Table) NextCandidate(now time.Time) (Peer, bool) {
 		if order == 0 && c.Payer != best.Payer {
 			order = t.turns[c.Payer].Compare(t.turns[best.Payer])
 		}
-		if order > 0 || !t.wanted(c) || !t.allowed(c, now) {
+		if order > 0 || !t.wanted(c) || !t.allowed(c, now) || t.NoWay != nil && t.NoWay(c.Peer) {
 			continue
 		}
 		if equal++; order < 0 {

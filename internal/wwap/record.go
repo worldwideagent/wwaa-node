@@ -54,6 +54,7 @@ const (
 	ExtRecordsLost     = "records-lost/1"
 	ExtFilter          = "filter/1"
 	ExtPlacement       = "placement/1"
+	ExtRelayPins       = "urn:wwap:relay-pins:1"
 )
 
 type extRule struct {
@@ -78,6 +79,42 @@ var extRules = map[string]extRule{
 	ExtCharge:      {[]string{"wwap.answer"}, true, checkByDef(ExtCharge)},
 	ExtFilter:      {[]string{"wwap.find"}, true, CheckFilter},
 	ExtPlacement:   {[]string{"wwap.found", "wwap.answer"}, true, checkPlacement},
+	ExtRelayPins:   {[]string{"wwap.node"}, false, checkRelayPins},
+}
+
+// checkRelayPins: 1 to 8 relays sorted by address, none twice, each with 1 to 4 pins. An address and its pins have the
+// form that they have in a locator.
+func checkRelayPins(v any) error {
+	list, ok := v.([]any)
+	if !ok || len(list) < 1 || len(list) > 8 {
+		return fail(Malformed, "%s has 1 to 8 relays", ExtRelayPins)
+	}
+	for _, x := range list {
+		m, ok := x.(map[string]any)
+		addr, okA := m["address"].(string)
+		pins, okP := m["pins"].([]any)
+		if !ok || len(m) != 2 || !okA || !okP || len(pins) < 1 || len(pins) > 4 {
+			return fail(Malformed, "a relay in %s has the members address and pins, and 1 to 4 pins", ExtRelayPins)
+		}
+		if !pattern(`^[!-~]{1,512}$`)(addr) {
+			return fail(Malformed, "relay address in %s has the wrong form", ExtRelayPins)
+		}
+		seen := map[string]bool{}
+		for _, p := range pins {
+			s, ok := p.(string)
+			if !ok || seen[s] || !pattern(`^[a-z0-9-]{3,32}:([0-9a-f]{2}){32,128}$`)(s) {
+				return fail(Malformed, "a pin in %s has the wrong form or stands there twice", ExtRelayPins)
+			}
+			if err := CheckDigestText(s); err != nil {
+				return err
+			}
+			seen[s] = true
+		}
+	}
+	if !sortedBy(list, "address") {
+		return fail(Malformed, "the relays in %s are not sorted by address, or one stands there twice", ExtRelayPins)
+	}
+	return nil
 }
 
 func checkInstantExt(v any) error {

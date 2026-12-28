@@ -14,6 +14,7 @@
 - **Own record.** When signing or storing the own record fails, for example because the disk is full, the node tries again after 10 minutes. Before, it waited for the next renewal, several weeks later. An unlisted record that has to wait 10 minutes after the withdrawal of the public one is now signed at that time, or later, once another node has the withdrawal. Before, it waited for the next start.
 - A node that is killed about a second after it chose or changed its region, or later, keeps the new one. Before, it could take up to 15 seconds.
 - **Containers.** The example `deploy/compose.yaml` starts a node again when it ended with an error, as the systemd service does.
+- **Relays.** A node behind a home router can be reached through contacts that pass on its encrypted bytes. Both settings, `relay` and `use_relay`, are off by default.
 
 The first two differ from the draft of the standard that the README links to. They are meant for its next edition.
 

@@ -3,7 +3,6 @@ package node
 import (
 	"bytes"
 	"context"
-	"crypto/tls"
 	"errors"
 	"io"
 	"math"
@@ -12,7 +11,6 @@ import (
 	"net/http/httptrace"
 	"net/netip"
 	"net/url"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -52,6 +50,8 @@ type Client struct {
 	yield  bool    // an attempt without an answer gives its place back after a second
 	now    bool    // each byte gives the other side the wait of the question again (MSH-028)
 	speed  float64 // of the lab. Idle connections end so much earlier
+	// connect stands for the network in a test.
+	connect func(ctx context.Context, address string) (net.Conn, error)
 }
 
 type pooled struct {
@@ -77,14 +77,14 @@ type counted struct {
 }
 
 func (c counted) Read(b []byte) (int, error) {
-	_ = c.Conn.SetReadDeadline(time.Now().Add(silence + 50*time.Second))
+	readBy(c.Conn, time.Now().Add(silence+50*time.Second))
 	k, err := c.Conn.Read(b)
 	c.n.BytesIn.Add(int64(k))
 	return k, err
 }
 
 func (c counted) Write(b []byte) (int, error) {
-	_ = c.Conn.SetWriteDeadline(time.Now().Add(silence))
+	writeBy(c.Conn, time.Now().Add(silence))
 	k, err := c.Conn.Write(b)
 	c.n.BytesOut.Add(int64(k))
 	return k, err
@@ -277,8 +277,12 @@ func (c *Client) dial(ctx context.Context, network, address string) (net.Conn, e
 	if c.opening != nil {
 		slot.setOpenDone(c.opening(ctx, ap.Addr(), waited))
 	}
+	open := func(ctx context.Context, address string) (net.Conn, error) { return d.DialContext(ctx, "tcp", address) }
+	if c.connect != nil {
+		open = c.connect
+	}
 	begin = time.Now()
-	k, err := d.DialContext(ctx, "tcp", address)
+	k, err := open(ctx, address)
 	c.peaks.worst("attempt_silent_ms", time.Since(begin).Milliseconds())
 	if err != nil {
 		c.n.DialErrors.Add(1)
@@ -286,6 +290,9 @@ func (c *Client) dial(ctx context.Context, network, address string) (net.Conn, e
 	}
 	c.peaks.answered(address)
 	kept = true
+	if purposeOf(ctx).why == relayWhy {
+		k = &deadlineConn{Conn: k}
+	}
 	return c.lineTo(ctx, k, slot, owned), nil
 }
 
@@ -340,20 +347,8 @@ func (c *Client) http(base string, pins []string) *http.Client {
 	}
 	t := &http.Transport{DialContext: c.dial, MaxConnsPerHost: 4, MaxIdleConnsPerHost: 1, IdleConnTimeout: idle,
 		TLSHandshakeTimeout: silence, DisableCompression: true, ForceAttemptHTTP2: true, MaxResponseHeaderBytes: 32768,
-		TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS13, InsecureSkipVerify: true, // names and issuers say nothing here (MSH-009)
-			VerifyConnection: func(s tls.ConnectionState) error {
-				if len(pins) == 0 {
-					return nil
-				}
-				if len(s.PeerCertificates) == 0 {
-					return errPin
-				}
-				if p, err := pinOf(s.PeerCertificates[0].PublicKey); err != nil || !slices.Contains(pins, p) {
-					return errPin
-				}
-				return nil
-			}}}
-	h := &http.Client{Transport: t, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		TLSClientConfig: pinned(pins)}
+	h := &http.Client{Transport: t, CheckRedirect: noRedirect}
 	c.pool[key] = &pooled{h, time.Now()}
 	return h
 }
@@ -381,6 +376,15 @@ func (c *Client) do(ctx context.Context, method, base, path string, pins []strin
 			out.ip = ap.Addr().Unmap()
 		}
 	}})
+	h := c.http
+	if to := purposeOf(ctx).relay; to != nil {
+		conn, err := c.throughRelay(ctx, to, func() { quiet.Reset(silence + wait) })
+		if err != nil {
+			return nil, err
+		}
+		defer conn.Close()
+		base, h = "https://node", func(string, []string) *http.Client { return only(conn) }
+	}
 	r, err := http.NewRequestWithContext(ctx, method, base+path, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
@@ -389,7 +393,7 @@ func (c *Client) do(ctx context.Context, method, base, path string, pins []strin
 		r.Header.Set("Content-Type", "application/json")
 	}
 	c.n.MsgsOut.Add(1)
-	resp, err := c.http(base, pins).Do(r)
+	resp, err := h(base, pins).Do(r)
 	if err != nil {
 		return nil, err
 	}
@@ -490,7 +494,7 @@ func isRefusal(err error) bool { var r *refusal; return errors.As(err, &r) }
 func (c *Client) fresh() *Client {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return &Client{local: c.local, mesh: c.mesh, n: c.n, node: c.node, peaks: c.peaks, opening: c.opening, places: c.places, yield: c.yield, now: c.now, speed: c.speed, pool: map[string]*pooled{}}
+	return &Client{local: c.local, mesh: c.mesh, n: c.n, node: c.node, peaks: c.peaks, opening: c.opening, places: c.places, yield: c.yield, now: c.now, speed: c.speed, connect: c.connect, pool: map[string]*pooled{}}
 }
 
 func (c *Client) close() {

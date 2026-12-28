@@ -64,6 +64,9 @@ func newServer(n *Node) *server {
 	mux.HandleFunc("POST /wwap/v1/mesh/find", s.find)
 	mux.HandleFunc("GET /wwap/v1/mesh/objects/{algorithm}/{hex}", s.get)
 	mux.HandleFunc("POST /wwap/v1/mesh/put", s.put)
+	if n.cfg.Relay {
+		mux.HandleFunc("/wwap/relay/", n.serveRelay)
+	}
 	s.http = &http.Server{Handler: n.trackHTTP(mux), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 60 * time.Second, WriteTimeout: 120 * time.Second,
 		IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384, ErrorLog: log.New(io.Discard, "", 0),
 		BaseContext: func(net.Listener) context.Context { return n.ctx },
@@ -101,14 +104,15 @@ func (s *server) listen(addr string) error {
 		_ = l.Close()
 		return nil
 	}
-	s.at[addr] = l
+	inbound, _, _ := share()
+	lim := &limited{Listener: l, n: &s.n.count, peaks: s.n.peaks, places: make(chan struct{}, inbound), stop: make(chan struct{}), done: s.n.ctx.Done(), relay: s.n.cfg.Relay}
+	s.at[addr] = lim
 	s.mu.Unlock()
 	s.n.tasks.Add(1)
 	s.n.closeMu.Unlock()
-	inbound, _, _ := share()
 	go func() {
 		defer s.n.tasks.Done()
-		_ = s.http.ServeTLS(&limited{Listener: l, n: &s.n.count, peaks: s.n.peaks, places: make(chan struct{}, inbound), done: s.n.ctx.Done()}, "", "")
+		_ = s.http.ServeTLS(lim, "", "")
 	}()
 	return nil
 }
@@ -129,7 +133,10 @@ type limited struct {
 	n      *Counters
 	peaks  *peaks
 	places chan struct{}
+	stop   chan struct{}
+	once   sync.Once
 	done   <-chan struct{}
+	relay  bool // the deadlines that the relay sets hold
 }
 
 type placed struct {
@@ -138,9 +145,18 @@ type placed struct {
 	free func()
 }
 
+func (l *limited) Close() error {
+	if l.stop != nil {
+		l.once.Do(func() { close(l.stop) })
+	}
+	return l.Listener.Close()
+}
+
 func (l *limited) Accept() (net.Conn, error) {
 	select {
 	case l.places <- struct{}{}:
+	case <-l.stop:
+		return nil, net.ErrClosed
 	case <-l.done:
 		return nil, net.ErrClosed
 	}
@@ -150,6 +166,9 @@ func (l *limited) Accept() (net.Conn, error) {
 		return nil, err
 	}
 	l.peaks.accepted()
+	if l.relay {
+		c = &deadlineConn{Conn: c}
+	}
 	return &placed{counted: counted{c, l.n}, free: func() { <-l.places }}, nil
 }
 
@@ -332,7 +351,9 @@ func (s *server) answerFind(w http.ResponseWriter, r *http.Request) (obj, error)
 	if q.Str("mesh") != n.cfg.Mesh {
 		return nil, wwap.Refuse(wwap.NotWanted, "another mesh")
 	}
-	n.heardFrom(address)
+	if !cameOverRelay(r) { // the address of a relay says nothing about who asks
+		n.heardFrom(address)
+	}
 	asker := q.Str("issuer")
 	if asker != "" {
 		if q.Str("audience") != n.self.ID {
@@ -586,7 +607,10 @@ func (s *server) answerPut(w http.ResponseWriter, r *http.Request) (obj, error) 
 	if err != nil {
 		return nil, err
 	}
-	s.n.heardFrom(address)
+	over := cameOverRelay(r)
+	if !over {
+		s.n.heardFrom(address)
+	}
 	var (
 		now     time.Time
 		sources []string
@@ -594,7 +618,7 @@ func (s *server) answerPut(w http.ResponseWriter, r *http.Request) (obj, error) 
 	)
 	if foreign(s.n, "put/offer", group, b, true, func() {
 		now = s.n.clock.Now()
-		if c := s.n.table.AtHost(address); c != nil { // an offer names no sender, so only the address tells that a contact made it
+		if c := s.n.table.AtHost(address); c != nil && !over { // an offer names no sender, so only the address tells that a contact made it
 			sources = slices.Clone(c.Sources)
 		}
 		results = s.n.hold.Offer(p, group, now)
@@ -656,19 +680,20 @@ func (n *Node) get(ctx context.Context, p mesh.Peer, name string) ([]byte, error
 			var v any
 			foreign(n, "get/error", group(a, r.ip), r.body, false, func() { v, _ = wwap.ParseStrict(r.body) })
 			o, _ := v.(obj)
-			if err := refused(o); isRefusal(err) {
-				if n.table.Now {
-					if busy, ok := isBusy(err); ok {
-						n.busyAttempt(att, retrySeconds(busy))
-					} else {
-						n.tried(att)
-					}
+			err = refused(o)
+		}
+		if isRefusal(err) {
+			if n.table.Now {
+				if busy, ok := isBusy(err); ok {
+					n.busyAttempt(att, retrySeconds(busy))
 				} else {
 					n.tried(att)
 				}
-				n.busyFor(p.ID, err)
-				return nil, err
+			} else {
+				n.tried(att)
 			}
+			n.busyFor(p.ID, err)
+			return nil, err
 		}
 		n.tried(att)
 	}

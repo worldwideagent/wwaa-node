@@ -739,7 +739,13 @@ func (n *Node) refusedBy(f *offer, i int, p mesh.Peer) {
 	}
 }
 
-func groupOf(a mesh.Address, r *reply) string { return group(a, r.ip) }
+// groupOf gives the address group that a copy at this node adds. One behind a relay adds none (MSH-035).
+func groupOf(a mesh.Address, r *reply) string {
+	if a.Binding == mesh.RelayBinding {
+		return ""
+	}
+	return group(a, r.ip)
+}
 
 // meetOwn is MSH-064: a record of this node that is newer than it remembers.
 func (n *Node) meetOwn(r *wwap.Record) {

@@ -22,6 +22,8 @@ func withdrawNode(o obj) {
 	o["at"] = []any{}
 	o["region"] = nil
 	o["listed"] = true
+	delete(o, "extensions") // it names the relays of the addresses
+	delete(o, "critical_extensions")
 }
 
 // unfinished is a withdrawal that fewer nodes keep than MSH-035 wants, or a record that could not be withdrawn.

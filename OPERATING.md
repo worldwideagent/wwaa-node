@@ -39,6 +39,13 @@ The node uses TLS 1.3 encryption with its own self-signed certificate. Other nod
 
 Omit `-address` during `init`. You must still pass `-listen` (for example `-listen 127.0.0.1:0` or `-listen 127.0.0.1:8443`), because `run` always binds a local TCP port. The node connects out to contacts, answers local `find` and `put` commands, and publishes no address. Its node record says that it does not want to be found, so other nodes do not pass it on. `status` states that no address is published.
 
+Relays are an exception, and off by default. Add these settings to `config.json` and start the node again:
+
+- `"use_relay": true` on the node behind the router. It asks up to two of its contacts to keep a place for it. Its node record then names them, is public, and lets others reach the node through them. A node that wants to call such a node needs the same setting.
+- `"relay": true` on a node that others reach with `-address`. It passes on encrypted bytes for others and pays for the traffic.
+
+`status` lists the relays that keep a place for this node, and on a relay the number of places and open connections. The log has a line when a place begins, ends, or is refused. [LIMITS.md](LIMITS.md) says what a relay sees.
+
 ## Reading `status`
 
 Run `wwaa-node status -data DIR` (add `-json` for structured output). While the node runs, it connects over the local Unix socket `control.sock` (a local-only file with mode `0600`, never a network port). When the node is stopped, it reads the data folder and reports the state `off`. It shows the state with its reasons, warnings, contacts, key range (region), traffic, storage, scheduled own records and records of others counted separately, stored records by type, size and issuer, the end of the working key's delegation, the published address, and whether another node has reached it.

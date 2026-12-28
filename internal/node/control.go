@@ -125,7 +125,7 @@ func (n *Node) status() obj {
 		if i.Up && c.Live(now) {
 			up = "up"
 		}
-		peers = append(peers, obj{"name": i.Name, "id": c.ID, "addr": trimScheme(c.Used.Address), "state": up, "transport": "https",
+		peers = append(peers, obj{"name": i.Name, "id": c.ID, "addr": trimScheme(c.Used.Address), "state": up, "transport": c.Used.Binding,
 			"since": i.Since.Format("2006-01-02T15:04:05.000Z"), "region": c.Region, "sources": append([]string{}, c.Sources...), "sources_n": len(c.Sources)})
 	}
 	state, reasons := n.state(now)
@@ -196,7 +196,7 @@ func (n *Node) status() obj {
 			warnings = append(warnings, "STORE_FULL: the records of the key range of this node do not fit into its store. It holds a smaller range and copies less for others. If the computer has room, raise max_records or max_bytes in config.json and start the node again.")
 		}
 	}
-	return obj{"name": n.cfg.Name, "id": n.self.ID, "time": now.Format("2006-01-02T15:04:05.000Z"), "listen": n.listen,
+	out := obj{"name": n.cfg.Name, "id": n.self.ID, "time": now.Format("2006-01-02T15:04:05.000Z"), "listen": n.listen,
 		"addresses": n.cfg.Addresses, "publishes_address": len(n.cfg.Addresses) > 0, "reached": reached, "somebody_reached": reached != nil,
 		"delegation_ends": delegationEnd, "warnings": warnings, "unavailable_roles": []string{"directory", "mailbox", "keeper", "witness"},
 		"uptime_s": int(time.Since(n.began).Seconds()), "peers": peers, "known": len(peers) + n.table.Candidates(),
@@ -207,6 +207,18 @@ func (n *Node) status() obj {
 			"dials": k.Dials.Load(), "dial_errors": k.DialErrors.Load(), "errors": k.Errors.Load(),
 			"node.finds": k.Finds.Load(), "node.puts": k.Puts.Load(), "node.gets": k.Gets.Load(), "node.busy": k.Busy.Load(), "node.signed": k.Signed.Load(),
 			"node.contacts": int64(len(peers)), "node.records": int64(sum(held))}}
+	if n.cfg.UseRelay {
+		list := []obj{}
+		for _, r := range n.reservations() {
+			list = append(list, obj{"address": r.Address, "until": wwap.FormatInstant(r.Until)})
+		}
+		out["reservations"] = list
+	}
+	if n.cfg.Relay {
+		s := n.relay.service.Stats()
+		out["relay"] = obj{"reservations": s.Reservations, "circuits": s.Circuits}
+	}
+	return out
 }
 
 // blockedWarning says in words why the node signs nothing or deletes nothing (MSH-031, MSH-064).
@@ -311,6 +323,11 @@ func (n *Node) card(now time.Time) obj {
 		for _, address := range n.cfg.Addresses[:min(4, len(n.cfg.Addresses))] {
 			at = append(at, obj{"binding": "https", "address": address})
 		}
+		for _, r := range n.reservations() {
+			if len(at) < 4 {
+				at = append(at, obj{"binding": mesh.RelayBinding, "address": r.Address})
+			}
+		}
 		if len(at) > 0 {
 			peers = append(peers, obj{"id": n.self.ID, "at": at})
 		}
@@ -407,6 +424,9 @@ func (n *Node) takePack(b []byte) error {
 						fresh = append(fresh, p)
 					}
 				}
+				if n.hold.Has(r.Digest()) {
+					n.rememberWays(r)
+				}
 			}
 			return nil
 		}
@@ -431,10 +451,15 @@ func (n *Node) takePack(b []byte) error {
 	tried := map[string]bool{}
 	for _, p := range fresh {
 		if !tried[p.ID] && len(tried) < mesh.AttemptsAtOnce {
-			tried[p.ID] = true
 			n.mu.Lock()
-			n.table.Trying(p.ID, n.clock.Now())
+			wait := n.noWay(p) // for its node record
+			if !wait {
+				n.table.Trying(p.ID, n.clock.Now())
+			}
 			n.mu.Unlock()
+			if tried[p.ID] = !wait; wait {
+				continue
+			}
 			n.startTask(func() { n.report("card", n.prove(as(n.working, "card", "card"), p, "")) })
 		}
 	}

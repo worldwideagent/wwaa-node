@@ -65,7 +65,9 @@ func nodeState(on bool, contacts []*Contact, counts func(*Contact, time.Time) bo
 		if !c.PinMatched || !counts(c, now) {
 			continue
 		}
-		groups[c.Group] = true
+		if c.Used.Binding != RelayBinding {
+			groups[c.Group] = true
+		}
 		for _, s := range c.Sources {
 			sources[s] = true
 		}

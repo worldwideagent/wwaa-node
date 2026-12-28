@@ -21,6 +21,7 @@ type purpose struct {
 	allowed *allowed   // the permission for one attempt
 	load    *load      // of the background action, or nil
 	room    int64      // the most that this answer needs, 0 when it is an object, which is always sent whole
+	relay   *route     // the way to a node behind a relay, or nil
 }
 
 // allowed is the moment at which the limit for a host was asked. It counts for one connection only.
@@ -70,7 +71,10 @@ func (n *Node) opening(ctx context.Context, ip netip.Addr, waited time.Duration)
 	if p.allowed != nil && p.allowed.used.CompareAndSwap(false, true) {
 		at = p.allowed.at // the wait for one of the 8 places is no part of the distance between two attempts
 	}
-	day, gap := n.countAttempt(host, at)
+	day, gap := 0, any(nil)
+	if p.why != relayWhy { // others decide how often an own relay is called, so that list would grow
+		day, gap = n.countAttempt(host, at)
+	}
 	n.mu.Unlock()
 	if n.dialed.CompareAndSwap(false, true) {
 		n.log("first_attempt", obj{"after_start_ms": n.clock.Forward().Milliseconds()})

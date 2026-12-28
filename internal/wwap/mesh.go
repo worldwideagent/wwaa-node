@@ -112,6 +112,9 @@ func (r *Record) nodeStructure() error {
 	if r.Obj["withdrawn"] == true && (len(r.Arr("at")) > 0 || r.Obj["region"] != nil || r.Obj["listed"] != true) {
 		return fail(BindingMismatch, "a withdrawal has no address and no region, and listed is true")
 	}
+	if _, has := r.Map("extensions")[ExtRelayPins]; r.Obj["withdrawn"] == true && has {
+		return fail(Malformed, "a withdrawal must not have %s", ExtRelayPins)
+	}
 	return nil
 }
 

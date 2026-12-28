@@ -103,7 +103,9 @@ func (n *Node) look(ctx context.Context, k *looking, see visit) (over bool) {
 			}
 			best, found, enough := see(r.p, r.a)
 			k.hits += found
-			k.l.Reached(r.p.ID, groupOf(r.a.used, r.a.reply))
+			if k.l.Reached(r.p.ID, group(r.a.used, r.a.ip)); r.a.used.Binding == mesh.RelayBinding {
+				k.l.OverRelay(r.p.ID)
+			}
 			k.l.Take(r.p.ID, r.a.Covers, statedRegion(r.a.Found), r.a.Near, best, found)
 			for _, p := range r.a.Near[:min(len(r.a.Near), 16)] {
 				if p.ID != n.self.ID && !k.asked[p.ID] && slices.ContainsFunc(p.At, k.l.Usable) {
@@ -406,12 +408,13 @@ func (n *Node) reach(ctx context.Context, r *wwap.Record, via string) hit {
 		if len(pins[a.Address]) == 0 {
 			continue
 		}
-		ctx, att, ok := n.mayTry(ctx, a, id, n.askedMay(a))
+		key := mesh.Address{Binding: a.Binding, Address: mesh.AttemptKey(a, id)}
+		ctx, att, ok := n.mayTry(waysIn(r).through(ctx, a, id), a, id, n.askedMay(key))
 		if !ok {
 			continue
 		}
 		got, err := n.askAt(ctx, a, pins[a.Address], id, question{limit: 1}, true)
-		n.askedDone(a, err)
+		n.askedDone(key, err)
 		if err != nil {
 			if n.table.Now {
 				if busy, ok := isBusy(err); ok {
