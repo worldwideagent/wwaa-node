@@ -105,7 +105,7 @@ type Node struct {
 	mine         map[string]bool      // digests of records that this node has signed, as far as it has seen them
 	turns        int                  // publishing turns so far
 	acted        int                  // actions since the start that count for MSH-036, with those of the hour before
-	young        []time.Time          // the instants of the actions while the node was new
+	young        []time.Time          // instants that still count towards the first live turns
 	again        bool                 // it runs again within an hour, and -again timer is set
 	nowDone      bool                 // -quick ,now has used its one immediate publish
 	tookNow      bool                 // the action that begins now is that publish

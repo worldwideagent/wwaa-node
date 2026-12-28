@@ -333,6 +333,10 @@ func (n *Node) card(now time.Time) obj {
 // takePack reads a pack that somebody brought. Its records are checked like any
 // others, and everybody whom it introduces has the pack as source.
 func (n *Node) takePack(b []byte) error {
+	return n.readPack(b, false)
+}
+
+func (n *Node) readPack(b []byte, fromPerson bool) error {
 	var puts []mesh.Put
 	var status string
 	var err error
@@ -346,6 +350,7 @@ func (n *Node) takePack(b []byte) error {
 	defer n.imports.Unlock()
 	source := "pack " + wwap.RawDigest(b)[:32]
 	kept, introduced, scheduled := 0, 0, false
+	var givenCard bool
 	var fresh []mesh.Peer
 	for _, p := range puts {
 		var records []*wwap.Record
@@ -356,7 +361,9 @@ func (n *Node) takePack(b []byte) error {
 			switch {
 			case err != nil:
 			case t == "wwap.card":
-				cards = append(cards, o)
+				if !n.cfg.Final || wwap.CheckNow(r, n.clock.Now()) == nil {
+					cards = append(cards, o)
+				}
 			default:
 				records = append(records, r)
 			}
@@ -388,6 +395,7 @@ func (n *Node) takePack(b []byte) error {
 				if c["mesh"] != n.cfg.Mesh {
 					continue
 				}
+				givenCard = true
 				for _, peer := range peersOf(c["peers"].([]any)) {
 					if n.table.Introduce(peer, source, now) {
 						introduced++
@@ -417,9 +425,12 @@ func (n *Node) takePack(b []byte) error {
 			return err
 		}
 	}
-	if n.rules.long && introduced > 0 { // a card from a person begins the count of MSH-036 again
+	// A person can give a card for an already known contact. The count
+	// starts again, but the first turn is still once per start (MSH-036).
+	if n.cfg.Final && fromPerson && givenCard || !n.cfg.Final && n.rules.long && introduced > 0 {
 		n.mu.Lock()
 		n.acted, n.young = 0, nil
+		n.changed.Store(true)
 		n.mu.Unlock()
 	}
 	n.log("pack", obj{"status": status, "kept": kept, "introduced": introduced})
