@@ -1,50 +1,91 @@
 package node
 
 import (
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/worldwideagent/wwaa-node/internal/mesh"
 )
 
-// Two nodes know each other and sleep for 40 minutes. By the letter of the installed MSH-036 a node without a live contact
-// only tries candidates and former contacts, so they never meet again. With the rules of the package they do.
+// Two nodes know each other and sleep for 40 minutes. With short waits
+// there is no candidate or former contact to try. Long waits also try a
+// contact whose last answer is old (MSH-036).
 func TestTwoNodesAfterASleep(t *testing.T) {
 	for _, waits := range []string{"short", "long"} {
 		t.Run(waits, func(t *testing.T) {
 			t.Parallel()
-			set := func(c Config) Config { c.Intake, c.Final, c.Waits = "", true, waits; return c }
-			ca := config(t, 1)
-			a := start(t, set(ca))
-			defer a.kill()
-			time.Sleep(300 * time.Millisecond)
-			b := start(t, set(config(t, 2, ca.Listen)))
-			defer b.kill()
-			live := func(r *running) int {
-				r.mu.Lock()
-				defer r.mu.Unlock()
-				return len(r.table.Live(r.clock.Now()))
+			peer := func(i int) *still {
+				c := config(t, i)
+				c.Intake, c.Final, c.Waits = "", true, waits
+				return quietly(t, c).goes()
 			}
-			met := func() bool { return live(a) > 0 && live(b) > 0 }
-			eventually(t, "the two know each other", 25*time.Second, met)
-			time.Sleep(3 * time.Second) // what the start had begun is done
-			for _, r := range []*running{a, b} {
-				r.mu.Lock()
-				for _, c := range r.table.Contacts() {
-					r.table.Get(c.ID).Answered = r.clock.Now().Add(-40 * time.Minute)
+			a, b := peer(1), peer(2)
+			a.meets(t, b)
+			b.meets(t, a)
+			// Finish both proofs but leave the first publication pending.
+			// The nodes sleep before either timer can run it.
+			for _, p := range []*still{a, b} {
+				p.Node.mu.Lock()
+				now := p.clock.Now()
+				if len(p.table.Live(now)) != 1 || !p.nowRush {
+					p.Node.mu.Unlock()
+					t.Fatal("expected one live contact and a pending publication")
 				}
-				r.greet = nil
-				r.mu.Unlock()
+				for _, c := range p.table.Contacts() {
+					p.table.Get(c.ID).Answered = now.Add(-40 * time.Minute)
+				}
+				p.Node.mu.Unlock()
+				if p.live() != 0 {
+					t.Fatal("contact is still live after sleep")
+				}
 			}
+			var timers sync.WaitGroup
+			timers.Go(a.background)
+			timers.Go(b.background)
+			defer func() {
+				a.stop()
+				b.stop()
+				timers.Wait()
+			}()
 			if waits == "long" {
-				eventually(t, "both have a live contact again", 20*time.Second, met)
+				eventually(t, "both have a live contact again", 20*time.Second, func() bool {
+					return a.live() == 1 && b.live() == 1
+				})
 				return
 			}
-			time.Sleep(10 * time.Second) // 200 seconds of the nodes, more than ten actions
-			if live(a)+live(b) > 0 {
-				t.Fatal("the present text brings them back too, so the finding is wrong")
+			eventually(t, "twelve actions on each side", 25*time.Second, func() bool {
+				return len(events(a.log, "action")) >= 12 && len(events(b.log, "action")) >= 12
+			})
+			if a.live()+b.live() != 0 {
+				t.Fatal("a timer reached a sleeping contact with short waits")
 			}
 		})
+	}
+}
+
+func TestFirstLiveTurnAfterSleep(t *testing.T) {
+	c := config(t, 1)
+	c.Final = true
+	n, _ := opened(t, c)
+	if err := n.signRecords(); err != nil {
+		t.Fatal(err)
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	syntheticLiveContact(n, "a")
+	n.armNow()
+	if !n.nowRush {
+		t.Fatal("no first publication armed")
+	}
+	now := n.clock.Now()
+	n.table.Get("a").Answered = now.Add(-40 * time.Minute)
+	if task := n.nextTask(now, 0, false); task != mesh.TaskCandidate || n.nowRush || len(n.hurry) != 0 {
+		t.Fatalf("asleep: task %d, rush %v, wakes %d", task, n.nowRush, len(n.hurry))
+	}
+	n.table.Get("a").Answered = now
+	if task := n.nextTask(now, 1, true); task != mesh.TaskPublish || !n.tookNow {
+		t.Fatalf("awake: task %d, immediate %v", task, n.tookNow)
 	}
 }
 
@@ -68,5 +109,30 @@ func TestActionsOfANodeAlone(t *testing.T) {
 		if task := n.nextTask(now, 0, false); task != mesh.TaskCandidate || n.timer.Odd != (i%2 == 0) {
 			t.Fatalf("action %d: task %d, odd %v", i, task, n.timer.Odd)
 		}
+	}
+}
+
+// A lookup in progress when the contact arrives can finish before the timer runs.
+func TestFirstTurnAfterCopiesArrive(t *testing.T) {
+	c := config(t, 1)
+	c.Final = true
+	n, _ := opened(t, c)
+	if err := n.signRecords(); err != nil {
+		t.Fatal(err)
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	syntheticLiveContact(n, "a")
+	n.armNow()
+	if !n.nowRush {
+		t.Fatal("no first publication armed")
+	}
+	for _, r := range n.records {
+		for _, k := range r.keys {
+			k.known = map[string]bool{"a": true, "b": true, "c": true, "d": true}
+		}
+	}
+	if n.takeNow(1) || !n.nowDone || n.nowRush || len(n.hurry) != 0 {
+		t.Fatal("immediate publication with four copies of every key")
 	}
 }
