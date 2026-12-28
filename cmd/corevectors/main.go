@@ -53,7 +53,7 @@ func anys(v []string) []any {
 	return out
 }
 
-func refused(err error) any { return M{"error": w.CodeOf(err)} }
+func refused(err error) M { return M{"error": w.CodeOf(err)} }
 
 func accepted(err error) any {
 	if err != nil {
@@ -646,14 +646,14 @@ func result(q *w.Record, op *w.Operation, state string, given *w.Record, now tim
 
 // keepers runs one record keeper that is not the provider.
 func keepers(e env, c M) any {
-	k := w.NewKeeper(s(c["record_keeper"]))
+	var balance func(string) []M
 	quotes := map[string]string{}
 	for i, n := range strs(c["quotes"]) {
 		q := e.recs[n].(M)
 		quotes[must(w.RecordDigest(q))] = n
 		if i == 0 && c["balance"] != nil { // the balance is that of the caller of the first quote
 			own := euros(c["balance"])
-			k.Balances = func(who string) []M {
+			balance = func(who string) []M {
 				if who != q["caller"] {
 					return nil
 				}
@@ -661,7 +661,12 @@ func keepers(e env, c M) any {
 			}
 		}
 	}
-	return steps(c, func(st M) any {
+	newBook := func() *w.Keeper {
+		book := w.NewKeeper(s(c["record_keeper"]))
+		book.Balances = balance
+		return book
+	}
+	run := func(k *w.Keeper, st M) M {
 		now := at(st["at"])
 		if st["do"] == "pause" {
 			k.Pause(at(st["begins"]), now)
@@ -689,7 +694,8 @@ func keepers(e env, c M) any {
 			out["charge_until"] = w.FormatInstant(r.ChargeUntil)
 		}
 		return out
-	})
+	}
+	return keeperHistory(e, c, newBook, run)
 }
 
 func keeperStep(k *w.Keeper, e env, quotes map[string]string, st M, now time.Time) (*w.KeeperState, error) {
@@ -719,7 +725,11 @@ func keeperStep(k *w.Keeper, e env, quotes map[string]string, st M, now time.Tim
 		return k.Reserve(q, a, order, ds, now)
 	case "charge":
 		if st["answer"] != nil {
-			return k.Charge(e.ok(st["answer"], "wwap.answer"), now)
+			ans, err := e.rec(st["answer"], "wwap.answer")
+			if err != nil {
+				return nil, err
+			}
+			return k.Charge(ans, now)
 		}
 		ans, _ := answered(&w.Operation{Key: a.Str("operation_key"), Caller: a.Str("caller"), AcceptanceDigest: a.Digest()}, a.Str("audience"))
 		return k.Charge(ans, now)
