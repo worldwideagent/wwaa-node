@@ -145,15 +145,16 @@ func Newest(listed []*Checkpoint) *Checkpoint { // MSH-044, LDG-026
 // Heads are the covered checkpoints that a holder lists for one book. JSON is the
 // durable form.
 type Heads struct { // MSH-065
-	Main         *Checkpoint   // the newest one that is connected with what was there before
-	Loose        []*Checkpoint // nobody has shown yet how these are connected with the others
-	Fault        []string      // names of two listed ones that prove a fault, LDG-024
-	Term         uint64        // highest term whose beginning is known
-	FaultTerm    uint64        // term of the proven fault
-	FaultEnded   bool          // that term had already ended when the fault was proven
-	Turn         *Checkpoint   // newest valid turn, kept separately from Listed
-	EarlierTurns []*Checkpoint // earlier term/epoch pairs, at most headMaxTurns with Turn
-	Refused      []*Checkpoint // at most headMaxLoose, for the 24-hour warning
+	Main         *Checkpoint            // the newest one that is connected with what was there before
+	Loose        []*Checkpoint          // nobody has shown yet how these are connected with the others
+	Fault        []string               // names of two records that prove a fault, LDG-024
+	Rescues      map[uint64]*Checkpoint // ended term to the new book record and its starting history
+	Term         uint64                 // highest term whose beginning is known
+	FaultTerm    uint64                 // term of the proven fault
+	FaultEnded   bool                   // that term had already ended when the fault was proven
+	Turn         *Checkpoint            // newest valid turn, kept separately from Listed
+	EarlierTurns []*Checkpoint          // earlier term/epoch pairs, at most headMaxTurns with Turn
+	Refused      []*Checkpoint          // at most headMaxLoose, for the 24-hour warning
 }
 
 // Listed gives every checkpoint that the holder returns.
@@ -164,12 +165,12 @@ func (h *Heads) Listed() []*Checkpoint {
 	return append([]*Checkpoint{h.Main}, h.Loose...)
 }
 
-// noteFault records the earlier term of a cross-term contradiction. Its end is
-// already known, so it stops no later term (LDG-024).
+// noteFault attributes a contradiction to the earlier term. Only an ordinary
+// change allows later terms to continue (LDG-024, MSH-065).
 func (h *Heads) noteFault(a, b *Checkpoint) {
 	h.Fault = []string{a.Name, b.Name}
 	h.FaultTerm = min(a.Term, b.Term)
-	h.FaultEnded = h.FaultTerm < h.Term
+	h.FaultEnded = h.FaultTerm < h.Term && h.Rescues[h.FaultTerm] == nil
 }
 
 // Offer takes a covered checkpoint whose signatures the caller has verified. tiles
@@ -187,6 +188,16 @@ func (h *Heads) Offer(c *Checkpoint, tiles TileSource) (dropped []string, known 
 		return nil, h.Fault[0], carryErr(wwap.BookConflict, "a fault of this book is proven")
 	}
 	h.Term = max(h.Term, c.Term)
+	// A later checkpoint may continue this one even when this one
+	// proves that the rescue left out entries. Check that before dropping it.
+	if conflict, _ := h.againstRescue(c, tiles); conflict {
+		if h.Main == nil {
+			h.Main = c
+		} else {
+			h.Loose = append(h.Loose, c)
+		}
+		return nil, "", nil
+	}
 	if h.Main == nil {
 		h.Main = c
 		return nil, "", nil
@@ -245,6 +256,67 @@ func (h *Heads) refuse(c *Checkpoint, format string, args ...any) error {
 
 // BeginTerm records that a later term is known to have begun (LDG-024).
 func (h *Heads) BeginTerm(term uint64) { h.Term = max(h.Term, term) }
+
+// BeginRescue records a verified rescue of the preceding term. Pass the
+// certified start separately because a rescue completing an agreed change
+// keeps that change's original book record, with no rescue field (LDG-060).
+func (h *Heads) BeginRescue(book *BookPaper, size uint64, root string, tiles TileSource) error {
+	if book == nil || book.Type != "wwap.book" || book.Term == 0 || book.Name == "" || wwap.CheckDigestText(root) != nil || size == 0 && root != Root(nil) {
+		return carryErr(wwap.BindingMismatch, "expected a rescue record and its starting history")
+	}
+	if r := book.Rescue; r != nil && (size != r.Size || root != r.Root) {
+		return carryErr(wwap.BindingMismatch, "the rescue starts at another history")
+	}
+	ended := book.Term - 1
+	if h.Rescues == nil {
+		h.Rescues = map[uint64]*Checkpoint{}
+	}
+	from := &Checkpoint{Name: book.Name, Term: ended, Size: size, Root: root}
+	if first := h.Rescues[ended]; first != nil {
+		if first.Name != book.Name {
+			if len(h.Fault) == 0 || h.FaultEnded {
+				h.noteFault(first, from)
+			}
+			return nil
+		}
+		if first.Size != size || first.Root != root {
+			return carryErr(wwap.BindingMismatch, "another start for the same rescue")
+		}
+	} else {
+		h.Rescues[ended] = from
+	}
+	h.BeginTerm(book.Term)
+	if h.FaultTerm == ended {
+		h.FaultEnded = false
+	}
+	// Keep the first proof. Recheck handles ordinary replacements separately
+	// so the caller can account for every name that the holder drops.
+	if len(h.Fault) > 0 && !h.FaultEnded {
+		return nil
+	}
+	for _, c := range h.Listed() {
+		if conflict, _ := h.againstRescue(c, tiles); conflict {
+			break
+		}
+	}
+	return nil
+}
+
+// againstRescue compares a covered checkpoint with the history used for
+// rescue. A longer one proves a fault immediately, even without tiles.
+func (h *Heads) againstRescue(c *Checkpoint, tiles TileSource) (bool, string) {
+	from := h.Rescues[c.Term]
+	if from == nil {
+		return false, ""
+	}
+	if c.Size <= from.Size {
+		if relation, missing := Compare(c, from, tiles); relation != HistoryConflict {
+			return false, missing
+		}
+	}
+	h.noteFault(c, from)
+	return true, ""
+}
 
 // OfferTurn checks a valid turn without adding it to the checkpoint list.
 func (h *Heads) OfferTurn(c *Checkpoint) error {
@@ -342,6 +414,15 @@ func (h *Heads) Recheck(tiles TileSource) (dropped, wanted []string) { // MSH-06
 again:
 	all := h.Listed()
 	wanted = nil
+	for _, head := range all {
+		conflict, missing := h.againstRescue(head, tiles)
+		if conflict {
+			return dropped, nil
+		}
+		if missing != "" && !slices.Contains(wanted, missing) {
+			wanted = append(wanted, missing)
+		}
+	}
 	for i, a := range all {
 		for _, b := range all[i+1:] {
 			rel, missing := Compare(a, b, tiles)

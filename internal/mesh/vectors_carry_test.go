@@ -349,6 +349,17 @@ func carryHeads(t *testing.T, file, c carryCase) {
 			if err == nil {
 				got = carryErrorOr(h.OfferTurn(p), map[string]any{"accepted": true})
 			}
+		case "rescue-begins":
+			book, err := PaperOf(records[s["record"].(string)].(map[string]any))
+			if err != nil {
+				t.Fatal(err)
+			}
+			start := s["start"].(map[string]any)
+			size, err := counterOf(start["size"])
+			if err != nil {
+				t.Fatal(err)
+			}
+			got = carryErrorOr(h.BeginRescue(book, size, start["root"].(string), source), map[string]any{"accepted": true})
 		case "term-begins":
 			term, err := counterOf(s["term"])
 			if err != nil {
