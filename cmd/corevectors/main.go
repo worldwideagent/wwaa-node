@@ -108,6 +108,8 @@ func steps(c M, f func(st M) any) any {
 func unhex(v any) []byte { return must(hex.DecodeString(v.(string))) }
 
 var groups = map[string]func(env, M) any{
+	"core/agreements": agreements,
+	"core/reaches":    reaches,
 	"core/digests": func(_ env, c M) any {
 		switch {
 		case c["record"] != nil:
