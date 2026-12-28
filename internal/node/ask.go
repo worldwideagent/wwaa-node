@@ -727,7 +727,14 @@ func group(a mesh.Address, ip netip.Addr) string { return mesh.Group(a.Binding, 
 // offerLocked gives checked records to the own store, which decides what it keeps.
 // sources are those of the contact that returned them. It returns the number of records
 // that are new there.
-func (n *Node) offerLocked(records []*wwap.Record, evidence obj, from string, sources []string, now time.Time) (kept int) {
+func (n *Node) offerLocked(records []*wwap.Record, evidence obj, from string, sources []string, now time.Time) int {
+	kept, _ := n.offerWithStatus(records, evidence, from, sources, now)
+	return kept
+}
+
+// A refusal that points at a known revision may still have advanced the
+// mark. Other refusals include a failed write after an in-memory change.
+func (n *Node) offerWithStatus(records []*wwap.Record, evidence obj, from string, sources []string, now time.Time) (kept int, refused bool) {
 	for len(records) > 0 {
 		part := records[:min(len(records), 16)]
 		records = records[len(part):]
@@ -742,9 +749,12 @@ func (n *Node) offerLocked(records []*wwap.Record, evidence obj, from string, so
 		}) {
 			results = mesh.RefusePut(p)
 		}
+		refused = refused || slices.ContainsFunc(results, func(r mesh.Result) bool {
+			return r.Status == "refused" && r.Known == nil
+		})
 		kept += n.applyResults(results, from, sources, nil, now)
 	}
-	return kept
+	return kept, refused
 }
 
 // arrivedLocked looks at a record that is new in the own store.

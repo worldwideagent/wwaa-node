@@ -59,6 +59,61 @@ A request to sign a record again needs its original digest in the history.
 The test does not demonstrate durable storage, two implementations
 exchanging live messages or independent review of the standard.
 
+## Repeat the withdrawal test on three hosts
+
+The optional `TestSeparateHosts` uses the node's lab configuration and
+public test keys. Run it only on an isolated IPv4 test link with synchronized
+clocks. Each host needs its own writable temporary directory. Use three
+machines or three separate virtual machines. No public addresses, DNS,
+published ports or shared store are needed. Without `WWAA_HOST` this test
+skips during normal package testing.
+
+Build a test binary for each operating system and architecture you need.
+On the machine acting as the offline publisher, create a fresh folder
+and issue an offer followed by its withdrawal.
+
+```sh
+go test -c -o host.test ./internal/node
+dir=$(mktemp -d)
+WWAA_HOST=publish WWAA_FIXTURES="$dir" ./host.test -test.v -test.run '^TestSeparateHosts$'
+```
+
+Save the publisher's withdrawal digest. Give each host only its file,
+in a local directory named `fixtures`. The host number is also the
+last octet of the address on the private test segment. The test nodes
+listen on TCP port 8443.
+
+| Host | Address | Starting file |
+| --- | --- | --- |
+| 1 · old cache | 192.0.2.1 | offer.json |
+| 2 · updated cache | 192.0.2.2 | withdrawal.json |
+| 3 · reader | 192.0.2.3 | offer.json |
+
+Start both caches and wait for each to log `held`. Set the role to 1, 2
+or 3 on the corresponding host. Start the reader last, within 55 seconds.
+
+```sh
+WWAA_HOST=1 WWAA_FIXTURES="$PWD/fixtures" ./host.test -test.v -test.run '^TestSeparateHosts$' -test.timeout=90s
+```
+
+The reader first contacts only host 1. To reproduce a network partition
+as well as this staged discovery, disconnect host 2 on the lab switch
+before starting the reader. Automate the reconnect on the reader's
+`partitioned view` log line, within 400 ms. The reader then proves the
+second contact and asks both hosts. No background replication runs.
+
+Require all three tests to pass. Compare the reader's `known withdrawal
+after offline restart` with the saved publisher digest. The match proves
+the reader retained this withdrawal across a node restart. These lab
+peers share one subnet. They provide no evidence of geographic coverage
+or independent address groups.
+
+For a storage refusal on one computer, run
+`go test ./internal/node -run '^TestTopicWithdrawalWhenStoreFull$'`.
+A live search that could not save an update reports incomplete. A later
+local-only result can still include the old listing, with a warning in
+`report`. The warning does not recover missing data.
+
 ## Sign-off
 
 Sign off every commit with `git commit -s`. This adds a `Signed-off-by` line stating that you wrote the contribution or have the right to submit it under the Apache License, Version 2.0.

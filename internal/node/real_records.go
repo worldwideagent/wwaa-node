@@ -60,7 +60,8 @@ func (n *Node) topicItems(list topicListings, topic string) []any {
 
 // A search may reveal that a listing we hold has changed (MSH-006/007).
 // Offer updates through the normal holder checks without collecting new slots.
-func (n *Node) updateKnownListings(a *answer) {
+// Report whether the store can suppress the superseded listings later.
+func (n *Node) updateKnownListings(a *answer) bool {
 	var changes []*wwap.Record
 	n.mu.Lock()
 	now := n.clock.Now()
@@ -76,9 +77,33 @@ func (n *Node) updateKnownListings(a *answer) {
 		}
 	}
 	n.mu.Unlock()
-	if len(changes) != 0 {
-		n.offerLocked(changes, a.Evidence, group(a.used, a.ip), nil, now)
+	if len(changes) == 0 {
+		return true
 	}
+	kept, refused := n.offerWithStatus(changes, a.Evidence, group(a.used, a.ip), nil, now)
+	if refused {
+		return false
+	}
+	if kept == len(changes) {
+		return true
+	}
+	// A concurrent update or a remembered contradiction can supersede
+	// the old record even though the offered record was not new.
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	now = n.clock.Now()
+	for _, r := range changes {
+		mark := n.hold.MarkOf(mesh.SlotOf(r), now)
+		switch mark.Compare(mesh.RevisionOf(r), r.Digest()) {
+		case "newer":
+			return false
+		case "contradiction":
+			if !mark.Contradicted() {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // FindTopic returns verified listings as of the lookup and its coverage (MSH-033, MSH-034).
@@ -97,10 +122,13 @@ func (n *Node) FindTopic(ctx context.Context, topic string) (obj, error) {
 	for _, r := range local {
 		list.add(r, "own store", n.clock.Now())
 	}
+	saved := true
 	var lookup *mesh.Lookup
 	if n.running.Load() {
 		lookup = n.lookup(ctx, key, []string{"wwap.listing"}, mesh.Goal{Wanted: 64}, func(p mesh.Peer, a *answer) (uint64, int, bool) {
-			n.updateKnownListings(a)
+			if !n.updateKnownListings(a) {
+				saved = false
+			}
 			found := 0
 			for _, r := range a.Records {
 				if r.Type == "wwap.listing" {
@@ -119,8 +147,10 @@ func (n *Node) FindTopic(ctx context.Context, topic string) (obj, error) {
 	if lookup == nil && len(items) == 0 {
 		out["report"] = "no answer"
 	}
+	localOnly := lookup == nil
 	if lookup != nil {
 		nodes, groups, asked, any := lookup.Result()
+		localOnly = !any
 		out["nodes_asked"], out["address_groups"] = asked, groups
 		out["incomplete"] = lookup.End() == mesh.EndLimit || lookup.End() == "stopped"
 		if len(items) == 0 {
@@ -130,6 +160,16 @@ func (n *Node) FindTopic(ctx context.Context, topic string) (obj, error) {
 				out["report"] = fmt.Sprintf("not found by %d nodes in %d address groups, nor by %d others", nodes, groups, asked-nodes)
 			}
 		}
+	}
+	if !saved {
+		out["incomplete"] = true
+		warning := "A listing update was not saved. Cached listings may be stale."
+		if report := out["report"].(string); report != "" {
+			warning = report + ". " + warning
+		}
+		out["report"] = warning
+	} else if localOnly && len(items) > 0 {
+		out["report"] = "Only local copies are available. Cached listings may be stale or withdrawn."
 	}
 	return out, nil
 }
