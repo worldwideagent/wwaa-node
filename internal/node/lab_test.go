@@ -530,6 +530,11 @@ func TestHeldAndSources(t *testing.T) {
 // The only address given to either peer is the seed's. A withdrawal signed
 // after it stops must reach the reader and survive an offline restart.
 func TestListingWithdrawalWithoutSeed(t *testing.T) {
+	t.Run("connected", func(t *testing.T) { listingWithdrawal(t, false) })
+	t.Run("reconnect", func(t *testing.T) { listingWithdrawal(t, true) })
+}
+
+func listingWithdrawal(t *testing.T, offline bool) {
 	join := func(id int, peers ...string) *running {
 		c := config(t, id, peers...)
 		c.Final = true
@@ -564,19 +569,138 @@ func TestListingWithdrawalWithoutSeed(t *testing.T) {
 	})
 	seed.kill()
 	seed = nil
+	cfg := reader.cfg
+	topic := labTopic + publisher.cfg.Name
+	search := func(n *Node) []any {
+		t.Helper()
+		result, err := n.FindTopic(t.Context(), topic)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result["items"].([]any)
+	}
+	original := publisher.own("wwap.listing")
+	if items := search(reader.Node); len(items) != 1 || items[0].(obj)["digest"] != original.Digest() {
+		t.Fatalf("expected the original offer, got %v", items)
+	}
+	replay, err := wwap.Canonical(obj{"record": original.Obj, "evidence": publisher.self.EvidenceSnapshot()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if offline {
+		if err := reader.save(); err != nil {
+			t.Fatal(err)
+		}
+		reader.kill()
+		reader = nil
+	}
 	revision, err := publisher.withdraw(labListing)
 	if err != nil || revision == "" {
 		t.Fatalf("withdraw: revision %q, error %v", revision, err)
 	}
+	if offline {
+		cfg.Peers = nil // Rely on saved contacts alone.
+		reader = start(t, cfg)
+		eventually(t, "reader restarts", 5*time.Second, func() bool { return reader.running.Load() })
+	}
 	eventually(t, "reader receives the signed withdrawal", 20*time.Second, func() bool {
+		if offline {
+			answer, err := reader.FindTopic(t.Context(), topic)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if answer["nodes_asked"] == 0 || answer["incomplete"] == true || answer["report"] == "no answer" || len(answer["items"].([]any)) != 0 {
+				return false
+			}
+		}
 		return hasListing(reader.Node, revision)
 	})
-	cfg := reader.cfg
 	reader.kill()
 	reader = nil
 	reopened, _ := opened(t, cfg) // No network loop to repopulate the store.
 	if !hasListing(reopened, revision) {
 		t.Fatalf("lost signed withdrawal %s after restart", revision)
+	}
+	results, err := reopened.PutBytes(replay)
+	if err != nil || len(results) != 1 || results[0].(obj)["code"] != wwap.NotCurrent {
+		t.Fatalf("replayed offer: %v, %v", results, err)
+	}
+	if items := search(reopened); len(items) != 0 || !hasListing(reopened, revision) {
+		t.Fatalf("withdrawal %s did not survive replay: %v", revision, items)
+	}
+}
+
+func TestTopicListingRevisions(t *testing.T) {
+	reader, _ := opened(t, config(t, 1))
+	publisher, _ := opened(t, config(t, 2))
+	copyOfPublisher, _ := opened(t, config(t, 2)) // Same identity and initial revision.
+	now := reader.clock.Now()
+	const topic = "/lab/ride"
+	sign := func(n *Node, id, where, title string, withdrawn bool) *wwap.Record {
+		t.Helper()
+		o := n.listing(id, where, title)
+		o["withdrawn"] = withdrawn
+		r, err := n.self.Slot(o, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	first := sign(publisher, "ride", topic, "one", false)
+	twin := sign(copyOfPublisher, "ride", topic, "other", false)
+	gone := sign(publisher, "ride", topic, "withdrawn", true)
+	back := sign(publisher, "ride", topic, "two", false)
+	moved := sign(publisher, "ride", "/lab/elsewhere", "moved", false)
+	other := sign(publisher, "taxi", topic, "taxi", false)
+	check := func(want *wwap.Record, records ...*wwap.Record) {
+		t.Helper()
+		list := topicListings{}
+		for _, r := range records {
+			list.add(r, "peer", now)
+		}
+		items := reader.topicItems(list, topic)
+		if want == nil {
+			if len(items) != 0 {
+				t.Fatalf("expected no result, got %v", items)
+			}
+		} else if len(items) != 1 || items[0].(obj)["digest"] != want.Digest() {
+			t.Fatalf("expected only %s, got %v", want.Digest(), items)
+		}
+	}
+	check(first, first, first)
+	check(nil, first, gone)
+	check(nil, gone, first)
+	check(nil, first, twin)
+	check(back, first, twin, back, gone)
+	check(back, back, first)
+	check(nil, moved, back)
+	check(other, first, other, gone)
+}
+
+// Deliver the withdrawal after FindTopic takes its local snapshot but before
+// it builds the answer. The result must respect the new mark (MSH-006/007).
+func TestWithdrawalDuringTopicLookup(t *testing.T) {
+	n, _ := opened(t, config(t, 1))
+	if err := n.signRecords(); err != nil {
+		t.Fatal(err)
+	}
+	topic := labTopic + n.cfg.Name
+	if result, err := n.FindTopic(t.Context(), topic); err != nil || len(result["items"].([]any)) != 1 {
+		t.Fatalf("original listing: %v, %v", result, err)
+	}
+	changed := false
+	foreignTestHook = func(place string, _ []byte) {
+		if place == "local/record" && !changed {
+			changed = true
+			if _, err := n.withdraw(labListing); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	defer func() { foreignTestHook = nil }()
+	result, err := n.FindTopic(t.Context(), topic)
+	if !changed || err != nil || len(result["items"].([]any)) != 0 {
+		t.Fatalf("after withdrawal during search: %v, %v", result, err)
 	}
 }
 
