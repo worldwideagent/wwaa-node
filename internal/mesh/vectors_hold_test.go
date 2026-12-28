@@ -643,6 +643,14 @@ func holdPlaces(t *testing.T, _ *holdFile, c obj) any {
 	if c["own_key"] == true {
 		k.Kind = "id"
 	}
+	kind := "wwap.listing"
+	for _, x := range c["offered"].([]any) {
+		if o := x.(obj); o["by_the_issuer"] == true {
+			kind = "wwap.notice"
+			h.insert(&item{Name: k.Value, Type: "wwap.listing", Issuer: o["issuer"].(string), Right: wwap.Forever, Pos: h.start.Next, Offered: start})
+			break
+		}
+	}
 	for i, x := range c["offered"].([]any) {
 		o := x.(obj)
 		slot, group := o["slot"].(string), o["group"].(string)
@@ -665,7 +673,7 @@ func holdPlaces(t *testing.T, _ *holdFile, c obj) any {
 		if o["second"] == true {
 			name += "#second"
 		}
-		it := &item{Name: name, Type: "wwap.listing", Issuer: o["issuer"].(string), Slot: slot, Nodes: []string{node}, Keys: []ListKey{k},
+		it := &item{Name: name, Type: kind, Issuer: o["issuer"].(string), Slot: slot, Nodes: []string{node}, Keys: []ListKey{k},
 			Right: wwap.Forever, Pos: h.start.Next, Since: now, Offered: now, From: group, Brought: groupsFrom(group)}
 		out, err := h.places(it, nil, now)
 		if err != nil {
