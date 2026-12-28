@@ -625,7 +625,7 @@ func netRunTimer(t *testing.T, c netCase) any {
 	timer := Timer{Last: int(c.number(t, "last")), Odd: c.number(t, "done")%2 == 1}
 	tasks := []any{}
 	for turn := range c.number(t, "turns") {
-		fresh := c.boolean(t, "new") && live > 0
+		fresh := c.boolean(t, "new") && live > 0 && (!c.has("new_for") || turn < c.number(t, "new_for"))
 		task := timer.Turn(work, live, fresh, turn == 0 && c.boolean(t, "first"), rnd)
 		switch {
 		case task == TaskCandidate && live == 0 && !timer.Odd:

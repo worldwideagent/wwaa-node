@@ -8,6 +8,8 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -393,5 +395,89 @@ func TestACheckGoesOn(t *testing.T) {
 	}
 	if asked() != 4 || a.checking != nil {
 		t.Fatalf("%d of 4 asked", asked())
+	}
+}
+
+// MSH-036 counts the first twelve actions with live contacts, including
+// those on which all the keys already had enough copies.
+func TestLiveActionsAcrossRestarts(t *testing.T) {
+	cfg := config(t, 1)
+	cfg.Final, cfg.Speed = true, 1
+	n, _ := opened(t, cfg)
+	now := n.clock.Now()
+	for i := range 14 {
+		n.countAction(now.Add(time.Duration(i-14)*time.Minute), false)
+	}
+	if err := n.save(); err != nil {
+		t.Fatal(err)
+	}
+	stored, ok, err := n.read()
+	if err != nil || !ok {
+		t.Fatalf("reload: %v", err)
+	}
+	after := &Node{cfg: cfg, rules: n.rules}
+	after.goOn(stored.Young, now, now)
+	if after.acted != 12 || len(after.young) != 12 || !after.young[11].Equal(now.Add(-3*time.Minute)) {
+		t.Fatalf("expected the first twelve live actions, got %v", after.young)
+	}
+	// At the next start the first action is exactly one hour old.
+	next := &Node{cfg: cfg, rules: n.rules}
+	next.goOn(after.young, now, now.Add(46*time.Minute))
+	if next.acted != 11 {
+		t.Fatalf("expected eleven actions younger than one hour, got %d", next.acted)
+	}
+}
+
+func TestSameCardStartsANewCount(t *testing.T) {
+	cfg := config(t, 1)
+	cfg.Final, cfg.Speed = true, 1
+	n, _ := opened(t, cfg)
+	other := testOtherNode(t, n.cfg.Mesh)
+	card, err := other.Card()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 2 {
+		n.mu.Lock()
+		n.countAction(n.clock.Now(), true)
+		n.nowDone = true
+		n.mu.Unlock()
+		if err := n.Join(card); err != nil {
+			t.Fatal(err)
+		}
+		n.mu.Lock()
+		acted, stored, done := n.acted, len(n.young), n.nowDone
+		n.mu.Unlock()
+		state, ok, err := n.read()
+		if err != nil || !ok || len(state.Young) != 0 {
+			t.Fatalf("stored turns after the card: %v (%v)", state.Young, err)
+		}
+		if acted != 0 || stored != 0 || !done {
+			t.Fatalf("card %d: count %d, stored %d, first turn already taken %v", i+1, acted, stored, done)
+		}
+	}
+}
+
+// Reading join.wwap again at startup is not a new introduction by a person.
+func TestSavedCardKeepsTheCount(t *testing.T) {
+	cfg := config(t, 1)
+	cfg.Final, cfg.Speed = true, 1
+	n, _ := opened(t, cfg)
+	other := testOtherNode(t, n.cfg.Mesh)
+	card, err := other.Card()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(n.cfg.Dir, "join.wwap"), card, 0600); err != nil {
+		t.Fatal(err)
+	}
+	n.countAction(n.clock.Now(), true)
+	if err := n.joinSaved(); err != nil {
+		t.Fatal(err)
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.acted != 1 || len(n.young) != 1 {
+		t.Fatal("reading the saved card restarted the count")
 	}
 }

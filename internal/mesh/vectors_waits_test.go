@@ -45,7 +45,7 @@ func netRunNew(t *testing.T, c netCase) any {
 	acted -= int(c.number(t, "before_the_card"))
 	fresh := IsNew(acted, int(c.number(t, "live")), least)
 	if c.has("first_contact") {
-		return netObject{"at_once": fresh && c.number(t, "actions") == 0 && least < copiesFew}
+		return netObject{"at_once": fresh && c.number(t, "actions") == 0 && least >= 0 && least < copiesFew}
 	}
 	return netObject{"new": fresh}
 }

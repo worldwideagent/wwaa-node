@@ -307,10 +307,10 @@ func (n *Node) background() {
 		now := n.clock.Now()
 		live, fresh := len(n.table.Live(now)), n.isNew(now)
 		known := len(n.table.Contacts())
+		task := n.nextTask(now, live, fresh && known > 0)
 		if n.actionCounts(known, live) {
 			n.countAction(now, fresh)
 		}
-		task := n.nextTask(now, live, fresh && known > 0)
 		odd, former := n.timer.Odd, n.timer.Former
 		done := newLoad(mesh.ActionLimit(live))
 		done.meet, n.tookNow = n.tookNow, false
@@ -378,15 +378,17 @@ func (n *Node) actionCounts(known, live int) bool {
 	return known+n.table.Candidates() > 0 || !n.rules.met
 }
 
-// countAction counts one action, and keeps its instant while the node is new.
+// countAction records the first live turns (MSH-036), even with enough
+// copies. Whether the node is new on this turn only affects its work and wait.
 func (n *Node) countAction(now time.Time, fresh bool) {
-	if n.acted++; fresh {
+	n.acted++
+	if fresh || n.cfg.Final && n.acted <= n.rules.quick {
 		n.young = append(n.young, now)
 		n.changed.Store(true)
 	}
 }
 
-// goOn is the start of a node that ran before. The actions as a new node in the hour before count on, so that a program
+// goOn is the start of a node that ran before. The stored actions in the hour before count on, so that a program
 // that crashes again and again does not begin with 12 quick ones each time. last is the last instant that it stored.
 func (n *Node) goOn(young []time.Time, last, now time.Time) {
 	for _, at := range young {

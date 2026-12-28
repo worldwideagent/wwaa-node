@@ -122,10 +122,14 @@ func (n *Node) joinSaved() error {
 	if err != nil {
 		return err
 	}
-	return n.takePackOrCard(b)
+	return n.takeIntroduction(b, false)
 }
 
 func (n *Node) takePackOrCard(b []byte) error {
+	return n.takeIntroduction(b, true)
+}
+
+func (n *Node) takeIntroduction(b []byte, fromPerson bool) error {
 	if r, err := foreignRecord(n, "take/card", "operator", b, "wwap.card"); err == nil {
 		puts, err := mesh.FillPuts([]obj{r.Obj}, nil, func([]string) obj { return emptyEvidence() })
 		if err != nil {
@@ -135,9 +139,9 @@ func (n *Node) takePackOrCard(b []byte) error {
 		if err := mesh.WritePack(&out, puts, nil); err != nil {
 			return err
 		}
-		return n.takePack(out.Bytes())
+		return n.readPack(out.Bytes(), fromPerson)
 	}
-	return n.takePack(b)
+	return n.readPack(b, fromPerson)
 }
 
 func keyReminder(dir string, now time.Time) string {
