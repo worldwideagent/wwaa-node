@@ -33,15 +33,23 @@ type RefusalEntry struct {
 // A nil listing means a private handover. For a public file the caller must
 // separately verify the signature of the announcement and the issuer it follows.
 func ReadRefusalList(listing map[string]any, raw []byte) ([]RefusalEntry, error) {
+	var r *wwap.Record
+	if listing != nil {
+		var err error
+		r, err = wwap.CheckRecord(listing, "wwap.listing")
+		if err != nil {
+			return nil, err
+		}
+	}
+	return readEntries(r, raw)
+}
+
+func readEntries(r *wwap.Record, raw []byte) ([]RefusalEntry, error) {
 	if len(raw) > wwap.MaxListBytes {
 		return nil, wwap.Refuse(wwap.Malformed, "refusal list too large")
 	}
 	var latest time.Time
-	if listing != nil {
-		r, err := wwap.CheckRecord(listing, "wwap.listing")
-		if err != nil {
-			return nil, err
-		}
+	if r != nil {
 		v, present := r.Map("extensions")[wwap.ExtRefusalList]
 		if !present {
 			return nil, wwap.Refuse(wwap.Malformed, "listing names no refusal list")
@@ -85,7 +93,7 @@ func ReadRefusalList(listing map[string]any, raw []byte) ([]RefusalEntry, error)
 		if err != nil {
 			return nil, err
 		}
-		if listing != nil {
+		if r != nil {
 			switch class {
 			case "child-abuse", "intimate-image", "objection", "private-data":
 				return nil, wwap.Refuse(wwap.Malformed, "private class on a public list")
