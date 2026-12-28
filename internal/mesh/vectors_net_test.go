@@ -288,6 +288,21 @@ func netRunNear(t *testing.T, c netCase) any {
 
 func netRunContact(t *testing.T, c netCase) any {
 	switch {
+	case c.has("former_seconds"):
+		var durations []int64
+		c.read(t, "former_seconds", &durations)
+		table := NewTable("self", "public", nil, netRnd())
+		table.UseNow()
+		for i, seconds := range durations {
+			netDepart(t, table, i, seconds)
+		}
+		forgotten := []int{}
+		for i := range durations {
+			if table.former.get(strconv.Itoa(i)) == nil {
+				forgotten = append(forgotten, i)
+			}
+		}
+		return netObject{"forgotten": forgotten}
 	case c.has("questions"):
 		return netRunQuestions(t, c)
 	case c.has("at"):
@@ -408,15 +423,17 @@ func netRunPlace(t *testing.T, c netCase) any {
 	c.read(t, "new", &newcomer)
 	table := NewTable("self", "public", c.region(t, "own"), rand.New(rand.NewPCG(1, 1)))
 	table.Now = true
+	// These contacts already have places. Some may have arrived before
+	// the group limit took effect, just like contacts read from disk.
 	for _, v := range contacts {
-		if !table.Proven(v.contact(), netAt(1000)) {
-			t.Fatal("no place for", v.ID)
-		}
+		held := v.contact()
+		held.Answered = netAt(v.Answered)
+		table.put(table.listOf(held.Region), &held)
 	}
 	kept := table.Proven(newcomer.contact(), netAt(1000))
 	dropped := []string{}
 	for _, v := range contacts {
-		if table.Get(v.ID) == nil {
+		if v.ID != newcomer.ID && table.Get(v.ID) == nil {
 			dropped = append(dropped, v.ID)
 		}
 	}

@@ -132,6 +132,51 @@ func TestFormerContacts(t *testing.T) { // MSH-029
 	}
 }
 
+// netDepart proves a contact and then takes it out of the active table.
+// The duration is time known, independent of the order of departure.
+func netDepart(t *testing.T, table *Table, i int, seconds int64) {
+	t.Helper()
+	c := Contact{ID: fmt.Sprint(i), Group: "a", Known: netAt(int64(i) - seconds)}
+	if !table.Proven(c, netAt(int64(i))) {
+		t.Fatal("no place for", c.ID)
+	}
+	table.lose(table.Get(c.ID))
+}
+
+func TestFormerContactsAcrossRestarts(t *testing.T) {
+	table := NewTable("self", "public", nil, netRnd())
+	table.UseNow()
+	netDepart(t, table, 0, 100)
+	for i := 1; i <= 512; i++ {
+		netDepart(t, table, i, 50)
+	}
+	for i := 513; i <= 1024; i++ {
+		netDepart(t, table, i, 0)
+	}
+	// The recent 512 stay even with a short history. Of the earlier
+	// departures with equal time known, the first makes room.
+	if len(table.Former()) != 1024 || table.former.get("1") != nil {
+		t.Fatal("wrong departure forgotten")
+	}
+	raw, err := json.Marshal(table)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := LoadTable(raw, netRnd())
+	if err != nil {
+		t.Fatal(err)
+	}
+	after.UseNow()
+	netDepart(t, after, 1025, 0)
+	if len(after.Former()) != 1024 || after.former.get("513") != nil || after.former.get("0") == nil {
+		t.Fatal("the first of the previous 512 recent contacts should have made room")
+	}
+	if !after.Proven(Contact{ID: "0", Group: "a"}, netAt(1100)) ||
+		after.former.get("0") != nil || !after.Get("0").Known.Equal(netAt(-100)) {
+		t.Fatal("a returning contact lost the time of its first proof")
+	}
+}
+
 func TestFormerContactComesBack(t *testing.T) { // MSH-032
 	own := netRegion(t, "68/5")
 	table := NewTable("self", "public", own, netRnd())
