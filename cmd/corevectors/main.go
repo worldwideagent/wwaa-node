@@ -1,7 +1,8 @@
-// Command corevectors runs the vector files of WWAP Core:
+// Command corevectors runs local vectors or answers a conformance export:
 //
-//	corevectors ../spec/vectors core/        every group
-//	corevectors ../spec/vectors core/lists v  one group with the names of the good cases
+//	corevectors -stdin                     read answer-free groups and write results as JSON
+//	corevectors ./spec/vectors core/        every Core group
+//	corevectors ./spec/vectors core/lists v one group with the names of the good cases
 package main
 
 import (
@@ -9,10 +10,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"math/big"
-	"os"
-	"path/filepath"
-	"sort"
-	"strings"
 	"time"
 
 	w "github.com/worldwideagent/wwaa-node/internal/wwap"
@@ -89,64 +86,6 @@ func (e env) evidence(v any) (*w.Evidence, error) {
 		m[k] = l
 	}
 	return w.ParseEvidenceBytes(must(w.Canonical(m)))
-}
-
-func main() {
-	root, only := os.Args[1], ""
-	if len(os.Args) > 2 {
-		only = os.Args[2]
-	}
-	verbose := len(os.Args) > 3
-	failed := 0
-	files, _ := filepath.Glob(filepath.Join(root, "*", "*.json"))
-	sort.Strings(files)
-	for _, f := range files {
-		name := filepath.Base(filepath.Dir(f)) + "/" + strings.TrimSuffix(filepath.Base(f), ".json")
-		if only != "" && !strings.Contains(name, only) {
-			continue
-		}
-		b := must(os.ReadFile(f))
-		v, err := w.ParseStrictDepth(b, 300)
-		if err != nil {
-			fmt.Println(name, "file not readable:", err)
-			continue
-		}
-		d := v.(M)
-		recs, _ := d["records"].(M)
-		e := env{recs}
-		run := groups[name]
-		good, bad := 0, []string{}
-		cases := d["cases"].([]any)
-		for _, x := range cases {
-			c := x.(M)
-			got, want := attempt(run, e, c), c["expect"]
-			if steps, ok := c["steps"].([]any); ok {
-				l := []any{}
-				for _, st := range steps {
-					l = append(l, st.(M)["expect"])
-				}
-				want = l
-			}
-			if w.Equal(got, want) {
-				good++
-				if verbose {
-					fmt.Println("   ok", c["id"])
-				}
-				continue
-			}
-			g, _ := w.Canonical(got)
-			t, _ := w.Canonical(want)
-			bad = append(bad, fmt.Sprintf("   FAIL %v\n      got  %.900s\n      want %.900s", c["id"], g, t))
-		}
-		fmt.Printf("%-24s %d of %d\n", name, good, len(cases))
-		for _, l := range bad {
-			fmt.Println(l)
-		}
-		failed += len(bad)
-	}
-	if failed > 0 {
-		os.Exit(1)
-	}
 }
 
 func attempt(f func(env, M) any, e env, c M) (out any) {
@@ -344,7 +283,7 @@ var groups = map[string]func(env, M) any{
 		}
 		t := ac.Totals()
 		out := M{"spent": t.Spent.String(), "held": t.Held.String(), "free": t.Free.String()}
-		if len(errs) > 0 || c["expect"].(M)["errors"] != nil {
+		if len(errs) > 0 {
 			out["errors"] = errs
 		}
 		return out

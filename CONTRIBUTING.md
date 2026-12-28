@@ -30,6 +30,26 @@ go run ./cmd/corevectors ./spec/vectors core/
 
 Include a test for every bug fix or rule change.
 
+## Compare against a different draft
+
+Use a sibling `wwaa-spec` checkout that includes `standard/conformance.py`.
+From the node root, run the following with the same selection at both ends.
+
+```sh
+spec=../wwaa-spec/standard
+python3 "$spec/conformance.py" export core/conversions > inputs.json
+go run ./cmd/corevectors -stdin < inputs.json > answers.json
+python3 "$spec/conformance.py" score core/conversions < answers.json
+```
+
+Replace `core/conversions` with `core` to compare every Core group. The Go
+command uses the node's own handlers for Core and a subset of Trade. It
+reads inputs without expected results and writes only JSON to stdout.
+The scorer counts missing groups as unsupported and differences, including
+handler failures, as failed cases. Its exit status determines agreement.
+Record both revisions with the score. A pass against the bundled vectors
+says nothing about later drafts.
+
 ## Sign-off
 
 Sign off every commit with `git commit -s`. This adds a `Signed-off-by` line stating that you wrote the contribution or have the right to submit it under the Apache License, Version 2.0.
