@@ -299,6 +299,16 @@ func caseRenew(t *testing.T, c nodeCase) any {
 		}
 		return obj{"signs_next": nil}
 	}
+	if c["delegation"] != nil {
+		var remaining int64
+		c.read(t, "delegation", &remaining)
+		r := recordBeforeExpiry(t, n, time.Duration(remaining)*time.Second)
+		if span := int64(r.Time("expires_at").Sub(r.Time("issued_at")) / time.Second); span != life {
+			t.Fatalf("record lifetime %d, want %d", span, life)
+		}
+		window := int64(n.renewalLife(r) / time.Second)
+		return obj{"signs_next": []int64{window / 4, window / 2}}
+	}
 	least, most := int64(math.MaxInt64), int64(0)
 	for i := range 60 {
 		r := ownRecord(t, n, fmt.Sprint("r", i))

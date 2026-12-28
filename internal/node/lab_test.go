@@ -329,6 +329,39 @@ func (n *Node) own(recordType string) *wwap.Record {
 	return nil
 }
 
+// Sign a normal listing with the test key at the given time before
+// its delegation ends. The listing itself has the usual 90-day period.
+func recordBeforeExpiry(t *testing.T, n *Node, remaining time.Duration) *wwap.Record {
+	t.Helper()
+	end, ok := n.self.delegationExpiry()
+	if !ok {
+		t.Fatal("test key has no delegation")
+	}
+	r, err := n.self.Slot(n.listing("late", "/lab/topic", "title"), end.Add(-remaining))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := end.Sub(r.Time("issued_at")); got != remaining {
+		t.Fatalf("remaining %v, want %v", got, remaining)
+	}
+	return r
+}
+
+func TestRenewalBeforeDelegationEnds(t *testing.T) {
+	c := config(t, 1)
+	c.Final, c.Speed = true, 1
+	n, _ := opened(t, c)
+	const remaining = 10 * 24 * time.Hour
+	r := recordBeforeExpiry(t, n, remaining)
+	at := n.renewAt(r)
+	if wait := at.Sub(r.Time("issued_at")); wait < remaining/4 || wait > remaining/2 {
+		t.Fatalf("renewing after %v with only ten days left", wait)
+	}
+	if !at.Equal(n.renewAt(r)) {
+		t.Fatal("renewal time was drawn again")
+	}
+}
+
 func TestRenewalAtARandomTime(t *testing.T) {
 	c := config(t, 1)
 	c.Speed = 1
