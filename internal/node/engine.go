@@ -853,7 +853,21 @@ func (n *Node) actCopy(ctx context.Context, from string) {
 		if most < copyReserve {
 			break
 		}
-		a, err := n.ask(ctx, p, question{region: &region, types: order[i], after: state.After[i], limit: copyItems, bytes: int(most)})
+		q := question{region: &region, types: order[i], after: state.After[i], limit: copyItems}
+		// Different contacts often list the same records. With room for two
+		// questions, ask for names first. A new name still needs the page,
+		// including the evidence, from this same cursor.
+		if !n.cfg.Final || most < 2*copyReserve {
+			q.bytes = int(most)
+		}
+		a, err := n.ask(ctx, p, q)
+		if err == nil && q.bytes == 0 && !n.havePage(a) {
+			q.bytes = int(load.left() - copyReserve)
+			if q.bytes < copyReserve {
+				break
+			}
+			a, err = n.ask(ctx, p, q)
+		}
 		if err != nil {
 			silent = true
 			break
@@ -867,7 +881,7 @@ func (n *Node) actCopy(ctx context.Context, from string) {
 		state.After[i], state.Covers = a.Found.Str("next"), a.Covers
 		for _, x := range a.Found.Arr("items") {
 			item := x.(obj)
-			if name := item["name"].(string); slices.Contains(a.Missing, name) {
+			if name := item["name"].(string); slices.Contains(a.Missing, name) && !n.hold.Has(name) {
 				size, _ := strconv.ParseInt(item["size"].(string), 10, 64)
 				state.Missing = append(state.Missing, listedItem{name, size})
 			}
@@ -890,6 +904,17 @@ func (n *Node) actCopy(ctx context.Context, from string) {
 		n.log("copied", obj{"peer": n.nameLocked(p.ID), "records": kept})
 	}
 	n.narrow()
+}
+
+func (n *Node) havePage(a *answer) bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	for _, name := range a.Missing {
+		if !n.hold.Has(name) {
+			return false
+		}
+	}
+	return true
 }
 
 // fullLocked notices when the region no longer fits into the store, also without the
