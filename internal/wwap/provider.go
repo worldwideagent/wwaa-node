@@ -682,12 +682,17 @@ func (p *Provider) CloseOperation(c *Record, ev *Evidence) (*Reply, error) {
 	if p.incomplete(now) {
 		return nil, fail(Busy, "decisions are being rebuilt")
 	}
-	open := false
+	// Two clocks within WIR-009 can disagree by 2*Skew. Until more
+	// than that has elapsed, another copy may still honor a late acceptance.
+	keep := false
 	for _, q := range p.quotes {
-		open = open || q.Str("caller") == c.Str("caller") && now.Before(q.Time("expires_at"))
+		if q.Str("caller") == c.Str("caller") && !now.After(q.Time("expires_at").Add(2*Skew)) {
+			keep = true
+			break
+		}
 	}
 	op, err := p.put(Operation{Provider: p.Identity, Caller: c.Str("caller"), Key: c.Str("operation_key"), ID: newID(),
-		AcceptanceDigest: c.Str("acceptance_digest"), State: "refused", Code: "CLOSED_BY_CALLER", NoStore: !open}, now, nil)
+		AcceptanceDigest: c.Str("acceptance_digest"), State: "refused", Code: "CLOSED_BY_CALLER", NoStore: !keep}, now, nil)
 	if err != nil {
 		return nil, err
 	}
