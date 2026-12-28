@@ -17,7 +17,7 @@ func netWaitsOf(c netCase) func(*testing.T, netCase) any {
 			return x.run
 		}
 	}
-	for _, name := range []string{"due", "ran_last", "life", "copies_and_refusals"} {
+	for _, name := range []string{"due", "ran_last", "life", "copies_and_refusals", "first_turn"} {
 		if c.has(name) {
 			return func(t *testing.T, _ netCase) any { t.Skip("in package node"); return nil }
 		}

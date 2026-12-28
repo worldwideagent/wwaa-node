@@ -32,7 +32,7 @@ func (c nodeCase) read(t *testing.T, name string, into any) {
 
 func TestVectorsOfTheNode(t *testing.T) {
 	run := map[string]func(*testing.T, nodeCase) any{"own_records": caseOffer, "last": caseCopyFrom, "due": caseTurns, "copies_and_refusals": caseFewest,
-		"ran_last": caseAgain, "life": caseRenew, "leaves": caseLeaving, "first": caseFirstTurn}
+		"ran_last": caseAgain, "life": caseRenew, "leaves": caseLeaving, "first": caseFirstTurn, "first_turn": caseFirstOffers}
 	for _, group := range []string{"repairs", "timers"} {
 		raw, err := os.ReadFile(filepath.Join("..", "..", "spec", "vectors", "mesh", group+".json"))
 		if err != nil {
@@ -348,4 +348,90 @@ func caseFirstTurn(t *testing.T, c nodeCase) any {
 		t.Fatalf("the first turn waited %v", elapsed)
 	}
 	return obj{"wait": []int64{0, 0}}
+}
+
+// caseFirstOffers replays one publication. Only the replies on the wire
+// are supplied. The live table, revision change and placement decide
+// whom to offer to, including peers that already have this revision.
+func caseFirstOffers(t *testing.T, c nodeCase) any {
+	type peer struct {
+		ID       string
+		Region   *mesh.Region
+		Returned bool
+		Status   string
+	}
+	var first, chooses bool
+	var met, found []peer
+	var key mesh.Region
+	c.read(t, "key", &key)
+	c.read(t, "first_turn", &first)
+	c.read(t, "chooses", &chooses)
+	c.read(t, "met", &met)
+	c.read(t, "found_by_lookup", &found)
+	n := caseNode(t)
+	makeRecord := func(rev int64) *own {
+		k := newKey(mesh.ListKey{Kind: "id", Value: n.self.ID})
+		k.at = key
+		rec := &wwap.Record{Type: "wwap.node", Obj: obj{"issuer": n.self.ID, "revision": rev}}
+		return &own{rec: rec, keys: []*ownKey{k}, kept: map[string]time.Time{}, over: map[string]bool{}}
+	}
+	o := makeRecord(1)
+	k := o.keys[0]
+	contacts := func(list []peer) []mesh.Contact {
+		var out []mesh.Contact
+		for i, x := range list {
+			a := mesh.Address{Binding: "https", Address: fmt.Sprintf("https://20.%d.0.1:443", i)}
+			out = append(out, mesh.Contact{ID: x.ID, Used: a, At: []mesh.Address{a}, Group: x.ID, Region: x.Region})
+		}
+		return out
+	}
+	before, after := []string{}, []string{}
+	r := &round{holders: map[string]string{}}
+	kept := func(x peer) bool { return x.Status == "kept" || x.Status == "known" }
+	if first {
+		answers := map[string]peer{}
+		for i, contact := range contacts(met) {
+			if !n.table.Proven(contact, n.clock.Now()) {
+				t.Fatal("no place for", contact.ID)
+			}
+			answers[contact.ID] = met[i]
+		}
+		for _, p := range n.metLocked(k) {
+			before = append(before, p.ID)
+			if kept(answers[p.ID]) {
+				r.holders[p.ID] = p.ID
+			}
+		}
+		slices.Sort(before)
+	}
+	l := mesh.NewLookup(n.self.ID, key, contacts(found), 0, mesh.Goal{})
+	r.look = &looking{l: l}
+	answers := map[string]peer{}
+	for _, x := range found {
+		p, ok := l.Next()
+		if !ok || p.ID != x.ID {
+			t.Fatalf("asked %q, want %q", p.ID, x.ID)
+		}
+		answers[p.ID] = x
+		if x.Returned {
+			r.holders[x.ID] = x.ID
+		}
+		l.Take(x.ID, x.Region != nil && x.Region.Contains(key), x.Region, nil, 0, 0)
+	}
+	if chooses {
+		n.records = []*own{makeRecord(2)}
+		o, k = n.nowSays(o, k, r)
+		if o == nil {
+			t.Fatal("could not switch to the new revision")
+		}
+	}
+	if !n.enough(o, k, r) {
+		for p := r.nextOffer(); p != nil; p = r.nextOffer() {
+			after = append(after, p.ID)
+			if kept(answers[p.ID]) {
+				r.placing.Kept(p.ID)
+			}
+		}
+	}
+	return obj{"before_the_lookup": before, "after_the_lookup": after}
 }

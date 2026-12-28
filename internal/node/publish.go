@@ -385,18 +385,10 @@ func (n *Node) publishKey(ctx context.Context, o *own, k *ownKey, fresh bool) (o
 		return true
 	}
 	for ctx.Err() == nil {
-		p := r.next
-		if r.next = nil; p == nil {
-			q, ok := r.placing.Next()
-			if !ok {
-				n.ended(o, k, r)
-				return true
-			}
-			p = &q
-		}
-		if g, ok := r.holders[p.ID]; ok {
-			r.placing.Kept(g)
-			continue
+		p := r.nextOffer()
+		if p == nil {
+			n.ended(o, k, r)
+			return true
 		}
 		n.mu.Lock()
 		now = n.clock.Now()
@@ -467,6 +459,28 @@ func (n *Node) nowSays(o *own, k *ownKey, r *round) (*own, *ownKey) {
 		}
 	}
 	return nil, nil
+}
+
+// nextOffer resumes an interrupted offer or asks the placement for
+// another peer. A copy kept before the lookup already counts (MSH-036).
+func (r *round) nextOffer() *mesh.Peer {
+	p := r.next
+	r.next = nil
+	for {
+		if p == nil {
+			next, ok := r.placing.Next()
+			if !ok {
+				return nil
+			}
+			p = &next
+		}
+		group, kept := r.holders[p.ID]
+		if !kept {
+			return p
+		}
+		r.placing.Kept(group)
+		p = nil
+	}
 }
 
 // offerToMet offers a record to the live contacts that cover its key, or whose region is not known, before the lookup of
