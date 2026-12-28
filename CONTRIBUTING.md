@@ -30,25 +30,34 @@ go run ./cmd/corevectors ./spec/vectors core/
 
 Include a test for every bug fix or rule change.
 
-## Compare against a different draft
+## Compare two Core editions
 
-Use a sibling `wwaa-spec` checkout that includes `standard/conformance.py`.
-From the node root, run the following with the same selection at both ends.
+The ordinary command uses the edition bundled with the node. To compare
+the later [Core draft](https://github.com/worldwideagent/wwaa-spec/tree/4aa3c8487b1743df650bdc815f08db8d6308df59/standard),
+check out that revision alongside the node as `../wwaa-spec`. Run the
+following commands from the node root.
 
 ```sh
+go run ./cmd/corevectors spec/vectors core/
 spec=../wwaa-spec/standard
-python3 "$spec/conformance.py" export core/conversions > inputs.json
-go run ./cmd/corevectors -stdin < inputs.json > answers.json
-python3 "$spec/conformance.py" score core/conversions < answers.json
+python3 "$spec/conformance.py" export core > inputs.json
+go run ./cmd/corevectors -draft -stdin < inputs.json > answers.json
+python3 "$spec/conformance.py" score core < answers.json
 ```
 
-Replace `core/conversions` with `core` to compare every Core group. The Go
-command uses the node's own handlers for Core and a subset of Trade. It
-reads inputs without expected results and writes only JSON to stdout.
-The scorer counts missing groups as unsupported and differences, including
-handler failures, as failed cases. Its exit status determines agreement.
-Record both revisions with the score. A pass against the bundled vectors
-says nothing about later drafts.
+Use the same group selection at both ends. For example, replace `core` with
+`core/operations` to check just provider histories. The input must omit
+expected results. A handler error counts as a failure. The scorer also
+reports missing groups separately. Record both revisions with the score.
+
+The `-draft` flag selects rules for the offline comparison. It has no
+effect on the running mesh service. The command uses the draft's
+[Core schema](cmd/corevectors/core.schema.json) for the form exercise.
+It uses the extra digest name only where an exercise enables it.
+The histories model verified records and serialized decisions in memory.
+A request to sign a record again needs its original digest in the history.
+The test does not demonstrate durable storage, two implementations
+exchanging live messages or independent review of the standard.
 
 ## Sign-off
 

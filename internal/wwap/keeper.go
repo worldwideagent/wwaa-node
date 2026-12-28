@@ -28,6 +28,7 @@ type keeperEntry struct {
 	delegation            *Record
 	end                   time.Time // no charge from here on
 	moved                 bool      // a pause moved the end
+	pauseStart, lastExtra time.Time // WIR-057 in the later draft only
 	charged, still        *big.Int  // nil when no amount was ever set aside
 	payees                []string  // what each payee of the quote received
 	done                  bool      // the one charge was made
@@ -201,6 +202,35 @@ func (k *Keeper) Pause(begins, ends time.Time) {
 			e.end, e.moved, e.recordedAt = e.end.Add(silence+time.Hour), true, ends
 		}
 	}
+}
+
+// ResumeDelivery applies the later WIR-057 to one acceptance that recovered
+// early, or to all remaining operations when digest is empty. Pause remains
+// the rule of the bundled edition. Call after the keeper has resumed.
+func (k *Keeper) ResumeDelivery(digest string, begins, ends time.Time) *KeeperState {
+	silence := ends.Sub(begins)
+	for _, e := range k.entries {
+		if digest != "" && e.digest != digest {
+			continue
+		}
+		// If this operation resumed early, the general restart for the
+		// same pause must not extend it again.
+		if e.still != nil && e.still.Sign() > 0 && !e.end.Before(begins) && !e.pauseStart.Equal(begins) {
+			e.pauseStart = begins
+			if silence > Skew {
+				e.end = e.end.Add(silence)
+				if e.lastExtra.IsZero() || ends.Sub(e.lastExtra) >= 24*time.Hour {
+					e.end = e.end.Add(time.Hour)
+					e.lastExtra = ends
+				}
+				e.moved, e.recordedAt = true, ends
+			}
+		}
+		if digest != "" {
+			return e.state()
+		}
+	}
+	return nil
 }
 
 // Count is the number of recorded operations, also of those that a close barred.

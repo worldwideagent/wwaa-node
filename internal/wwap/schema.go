@@ -185,9 +185,34 @@ func ValidateDef(name string, v any) (*found, error) {
 	return f, nil
 }
 
+// CheckCoreShape applies a separately pinned Core schema for an offline
+// comparison. Only the caller's trusted definitions are used for local
+// references. This never replaces the node's schema or registry.
+func CheckCoreShape(defs map[string]any, name string, v any) error {
+	definition, ok := defs[name].(map[string]any)
+	if !ok {
+		return fail(UnsupportedRecord, "no Core schema for %q", name)
+	}
+	f := &found{}
+	w := &walker{doc: coreURN, f: f, core: defs}
+	if msg := w.validate(definition, v, "$"); msg != "" {
+		return fail(Malformed, "%s", msg)
+	}
+	if err := f.checkForm(); err != nil {
+		return err
+	}
+	for _, instant := range f.instants {
+		if strings.HasPrefix(instant, "0000-") {
+			return fail(Malformed, "year zero")
+		}
+	}
+	return nil
+}
+
 type walker struct {
-	doc string
-	f   *found
+	core map[string]any
+	doc  string
+	f    *found
 }
 
 var knownKeywords = map[string]bool{"type": true, "const": true, "enum": true, "pattern": true, "minLength": true, "maxLength": true,
@@ -211,7 +236,12 @@ func (w *walker) validate(s map[string]any, v any, path string) string {
 		if doc == "" {
 			doc = w.doc
 		}
-		if m := (&walker{doc, w.f}).validate(schemaDocs()[doc][name].(map[string]any), v, path); m != "" {
+		defs := schemaDocs()[doc]
+		if doc == coreURN && w.core != nil {
+			defs = w.core
+		}
+		child := walker{doc: doc, f: w.f, core: w.core}
+		if m := child.validate(defs[name].(map[string]any), v, path); m != "" {
 			return m
 		}
 		if str, ok := v.(string); ok && doc == coreURN {

@@ -109,6 +109,16 @@ func steps(c M, f func(st M) any) any {
 	return out
 }
 
+func formBytes(c M) []byte {
+	b := must(w.Canonical(c["record"]))
+	if f, ok := c["fill"].(M); ok {
+		t := []byte(s(f["replace"]))
+		n := (int(f["size"].(int64)) - len(b)) / len(t)
+		b = bytes.Replace(b, t, bytes.Repeat(t, n+1), 1)
+	}
+	return b
+}
+
 func unhex(v any) []byte { return must(hex.DecodeString(v.(string))) }
 
 var groups = map[string]func(env, M) any{
@@ -138,12 +148,7 @@ var groups = map[string]func(env, M) any{
 		return M{"canonical": hex.EncodeToString(must(w.Canonical(v)))}
 	},
 	"core/forms": func(_ env, c M) any {
-		b := must(w.Canonical(c["record"]))
-		if f, ok := c["fill"].(M); ok {
-			t := []byte(s(f["replace"]))
-			n := (int(f["size"].(int64)) - len(b)) / len(t)
-			b = bytes.Replace(b, t, bytes.Repeat(t, n+1), 1)
-		}
+		b := formBytes(c)
 		_, err := w.ParseRecord(b, s(c["expected_type"]))
 		return accepted(err)
 	},
@@ -650,7 +655,9 @@ func result(q *w.Record, op *w.Operation, state string, given *w.Record, now tim
 }
 
 // keepers runs one record keeper that is not the provider.
-func keepers(e env, c M) any {
+func keepers(e env, c M) any { return runKeepers(e, c, false) }
+
+func runKeepers(e env, c M, draft bool) any {
 	var balance func(string) []M
 	quotes := map[string]string{}
 	for i, n := range strs(c["quotes"]) {
@@ -674,7 +681,21 @@ func keepers(e env, c M) any {
 	run := func(k *w.Keeper, st M) M {
 		now := at(st["at"])
 		if st["do"] == "pause" {
-			k.Pause(at(st["begins"]), now)
+			if draft {
+				digest := ""
+				if st["acceptance"] != nil {
+					digest = e.ok(st["acceptance"], "wwap.acceptance").Digest()
+				}
+				r := k.ResumeDelivery(digest, at(st["begins"]), now)
+				if digest != "" {
+					if r == nil {
+						return M{"error": w.OperationNotFound}
+					}
+					return keeperReply(r)
+				}
+			} else {
+				k.Pause(at(st["begins"]), now)
+			}
 			return M{"operations": int64(k.Count())}
 		}
 		if st["do"] == "open_operations" {
@@ -688,19 +709,23 @@ func keepers(e env, c M) any {
 		if err != nil {
 			return refused(err)
 		}
-		out := M{"state": "accepted", "charged": nil, "still_chargeable": nil, "payees": []any{}}
-		if r.Refused {
-			out["state"] = "refused"
-		}
-		if r.Charged != nil {
-			out["charged"], out["still_chargeable"], out["payees"] = euros(r.Charged.String())("")[0], euros(r.Still.String())("")[0], anys(r.Payees)
-		}
-		if !r.ChargeUntil.IsZero() {
-			out["charge_until"] = w.FormatInstant(r.ChargeUntil)
-		}
-		return out
+		return keeperReply(r)
 	}
-	return keeperHistory(e, c, newBook, run)
+	return keeperHistory(e, c, newBook, run, draft)
+}
+
+func keeperReply(r *w.KeeperState) M {
+	out := M{"state": "accepted", "charged": nil, "still_chargeable": nil, "payees": []any{}}
+	if r.Refused {
+		out["state"] = "refused"
+	}
+	if r.Charged != nil {
+		out["charged"], out["still_chargeable"], out["payees"] = euros(r.Charged.String())("")[0], euros(r.Still.String())("")[0], anys(r.Payees)
+	}
+	if !r.ChargeUntil.IsZero() {
+		out["charge_until"] = w.FormatInstant(r.ChargeUntil)
+	}
+	return out
 }
 
 func keeperStep(k *w.Keeper, e env, quotes map[string]string, st M, now time.Time) (*w.KeeperState, error) {
