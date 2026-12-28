@@ -26,10 +26,19 @@ import (
 // the test binary and use the one-line control messages in CONTRIBUTING.md.
 // Only the HTTPS connection carries protocol records.
 func TestCoreHTTPS(t *testing.T) {
+	paid, free := echoTerms{"test-credit", "40"}, echoTerms{"none", "0"}
+	terms := paid
+	switch os.Getenv("WWAA_CORE_RAIL") {
+	case "", paid.rail:
+	case free.rail:
+		terms = free
+	default:
+		t.Fatal("WWAA_CORE_RAIL must be test-credit or none")
+	}
 	role := os.Getenv("WWAA_CORE_ROLE")
 	switch role {
 	case "provider":
-		addr, finish := echoProvider(t)
+		addr, finish := echoProvider(t, terms)
 		mustCore(t, json.NewEncoder(os.Stdout).Encode(addr))
 		_, err := io.Copy(io.Discard, os.Stdin)
 		mustCore(t, err)
@@ -45,12 +54,16 @@ func TestCoreHTTPS(t *testing.T) {
 		if role != "caller" {
 			reconnect = address
 		}
-		mustCore(t, json.NewEncoder(os.Stdout).Encode(echoCaller(t, address(), reconnect)))
+		mustCore(t, json.NewEncoder(os.Stdout).Encode(echoCaller(t, terms, address(), reconnect)))
 	case "":
-		addr, finish := echoProvider(t)
-		bought := echoCaller(t, addr, func() coreAddress { return addr })
-		if sold := finish(); sold != bought {
-			t.Fatalf("different views of the exchange: %+v and %+v", sold, bought)
+		for _, terms := range []echoTerms{paid, free} {
+			t.Run(terms.rail, func(t *testing.T) {
+				addr, finish := echoProvider(t, terms)
+				bought := echoCaller(t, terms, addr, func() coreAddress { return addr })
+				if sold := finish(); sold != bought {
+					t.Fatalf("different views of the exchange: %+v and %+v", sold, bought)
+				}
+			})
 		}
 	default:
 		t.Fatal("WWAA_CORE_ROLE must be caller, recover, recover-on-segment or provider")
@@ -58,6 +71,15 @@ func TestCoreHTTPS(t *testing.T) {
 }
 
 const echoType = "text/plain; charset=utf-8"
+
+type echoTerms struct{ rail, amount string }
+
+func (e echoTerms) payees(provider string) []any {
+	if e.amount == "0" {
+		return []any{}
+	}
+	return []any{M{"identity": provider, "role": "provider", "amount": e.amount}}
+}
 
 type coreAddress struct {
 	URL      string `json:"url"`
@@ -106,19 +128,19 @@ func echoParty(t *testing.T, purposes ...any) *party {
 	return p
 }
 
-func echoManifest(t *testing.T, p *party, address string) *Record {
+func echoManifest(t *testing.T, terms echoTerms, p *party, address string) *Record {
 	m := p.evidence()
 	now := time.Now()
 	m["type"], m["version"], m["issuer"], m["revision"] = "wwap.manifest", int64(1), p.name, "1"
 	m["issued_at"], m["expires_at"] = FormatInstant(now), FormatInstant(now.Add(time.Hour))
 	m["profiles"] = []any{"wwap:provider/1", "wwap:verify/1"}
 	m["services"] = []any{M{"service_id": "echo", "kind": "answer", "title": "Echo", "description": "Return the supplied text.",
-		"input_types": []any{echoType}, "output_types": []any{echoType}, "rights": []any{"read"}, "price_hint": testUnits("40")}}
+		"input_types": []any{echoType}, "output_types": []any{echoType}, "rights": []any{"read"}, "price_hint": testUnits(terms.amount)}}
 	m["suites"] = []any{"shake256-512", "slh-dsa-shake-128f", "slh-dsa-shake-128s"}
 	m["limits"] = M{"max_body_bytes": strconv.Itoa(MaxMessageBytes), "max_operation_seconds": int64(300)}
 	m["endpoints"] = M{"https": []any{address}}
 	m["assets"] = []any{M{"asset_id": "test:credit", "exponent": int64(2)}}
-	m["payment"] = []any{M{"rail": "test-credit", "record_keeper": p.name}}
+	m["payment"] = []any{M{"rail": terms.rail, "record_keeper": p.name}}
 	return signed(t, p.work, m)
 }
 
@@ -130,13 +152,9 @@ func issueEcho(p *Provider, m M) (*Record, error) {
 	return CheckRecord(m, m["type"].(string))
 }
 
-func echoPrice(provider string) []any {
-	return []any{M{"identity": provider, "role": "provider", "amount": "40"}}
-}
-
 // Echo is deliberately a single purchase. Keep input only until delivery,
 // then throw away the provider before a caller can recover the lost reply.
-func echoProvider(t *testing.T) (coreAddress, func() outcome) {
+func echoProvider(t *testing.T, terms echoTerms) (coreAddress, func() outcome) {
 	s := echoParty(t, "offer", "record-payment", "serve")
 	path := filepath.Join(t.TempDir(), "journal")
 	var journal *FileJournal
@@ -158,7 +176,7 @@ func echoProvider(t *testing.T) (coreAddress, func() outcome) {
 		journal = j
 		p := NewProvider(s.name, NewStore(Policy{}), j, time.Now)
 		p.Sign = SignWith(s.work)
-		p.Balances = func(string) []M { return []M{testUnits("40")} }
+		p.Balances = func(string) []M { return []M{testUnits(terms.amount)} }
 		if err := p.Replay(path); err != nil {
 			return err
 		}
@@ -177,9 +195,9 @@ func echoProvider(t *testing.T) (coreAddress, func() outcome) {
 				return nil, fail(NotAvailable, "only one quote in this test")
 			}
 			q, err := issueEcho(p, M{"type": "wwap.quote", "quote_id": newID(), "caller": m.Record.Str("caller"), "request_digest": m.Record.Digest(),
-				"service_id": "echo", "price": testUnits("40"), "rail": "test-credit", "record_keeper": s.name, "selected_profiles": []any{},
+				"service_id": "echo", "price": testUnits(terms.amount), "rail": terms.rail, "record_keeper": s.name, "selected_profiles": []any{},
 				"terms": M{"rights": []any{"read"}, "deliver_within_seconds": int64(300), "retain_seconds": int64(86400),
-					"refund": "full-if-undelivered", "documents": []any{}, "payees": echoPrice(s.name)},
+					"refund": "full-if-undelivered", "documents": []any{}, "payees": terms.payees(s.name)},
 				"issued_at": FormatInstant(now), "expires_at": FormatInstant(now.Add(10 * time.Minute))})
 			if err != nil {
 				return nil, err
@@ -209,7 +227,7 @@ func echoProvider(t *testing.T) (coreAddress, func() outcome) {
 			t.Errorf("accept failed: %d (operations: %d)", held.Code, len(ops))
 			panic(http.ErrAbortHandler)
 		}
-		if err := deliverEcho(server.P, ops[0], input); err != nil {
+		if err := deliverEcho(server.P, ops[0], input, terms); err != nil {
 			t.Error(err)
 		} else {
 			completed++
@@ -227,38 +245,41 @@ func echoProvider(t *testing.T) (coreAddress, func() outcome) {
 		}
 	})
 	address := "https://" + peer.Listener.Addr().String()
-	manifest = echoManifest(t, s, address)
+	manifest = echoManifest(t, terms, s, address)
 	mustCore(t, open())
 	peer.StartTLS()
 	return coreAddress{peer.URL, s.name, peer.Certificate().Raw}, func() outcome {
 		peer.Close()
 		ops := server.P.Operations()
-		if len(ops) != 1 || completed != 1 || ops[0].State != "ready" || ops[0].Receipt == nil {
+		if len(ops) != 1 || completed != 1 || ops[0].State != "ready" || (ops[0].Receipt == nil) != (terms.amount == "0") {
 			t.Fatal("expected one completed purchase")
 		}
 		op := ops[0]
-		if op.exposure().total().String() != "40" || op.stillChargeable().Sign() != 0 {
+		if op.exposure().total().String() != terms.amount || op.stillChargeable().Sign() != 0 {
 			t.Fatal("wrong provider totals")
 		}
 		return outcome{op.QuoteDigest, op.AcceptanceDigest, op.AnswerDigest, op.ReceiptDigest, RawDigest(op.Content)}
 	}
 }
 
-func deliverEcho(p *Provider, op *Operation, input []byte) error {
+func deliverEcho(p *Provider, op *Operation, input []byte, terms echoTerms) error {
 	now := FormatInstant(time.Now())
 	ans, err := issueEcho(p, M{"type": "wwap.answer", "operation_key": op.Key, "acceptance_digest": op.AcceptanceDigest, "audience": op.Caller,
 		"content": echoContent(input), "sources": []any{}, "limits": []any{}, "issued_at": now})
 	if err != nil {
 		return err
 	}
-	rc, err := issueEcho(p, M{"type": "wwap.receipt", "operation_key": op.Key, "acceptance_digest": op.AcceptanceDigest, "receipt_id": newID(),
-		"revision": "1", "previous": nil, "caller": op.Caller, "provider": p.Identity, "answer_digest": ans.Digest(), "rail": "test-credit",
-		"charged": testUnits("40"), "returned": testUnits("0"), "still_chargeable": testUnits("0"), "payees": echoPrice(p.Identity),
-		"status": "booked", "recorded_at": now})
-	if err != nil {
-		return err
+	result := Result{State: "ready", Answer: ans, Content: input}
+	if terms.amount != "0" {
+		result.Receipt, err = issueEcho(p, M{"type": "wwap.receipt", "operation_key": op.Key, "acceptance_digest": op.AcceptanceDigest, "receipt_id": newID(),
+			"revision": "1", "previous": nil, "caller": op.Caller, "provider": p.Identity, "answer_digest": ans.Digest(), "rail": terms.rail,
+			"charged": testUnits(terms.amount), "returned": testUnits("0"), "still_chargeable": testUnits("0"), "payees": terms.payees(p.Identity),
+			"status": "booked", "recorded_at": now})
+		if err != nil {
+			return err
+		}
 	}
-	_, err = p.Finish(op.Caller, op.Key, Result{State: "ready", Answer: ans, Content: input, Receipt: rc})
+	_, err = p.Finish(op.Caller, op.Key, result)
 	return err
 }
 
@@ -313,7 +334,7 @@ func peerHTTP(t *testing.T, addr coreAddress) func(string, M, int) []byte {
 	}
 }
 
-func echoCaller(t *testing.T, addr coreAddress, reconnect func() coreAddress) outcome {
+func echoCaller(t *testing.T, terms echoTerms, addr coreAddress, reconnect func() coreAddress) outcome {
 	const accept = "/wwap/v1/consultations"
 	const lookup = "/wwap/v1/operations/lookup"
 	send := peerHTTP(t, addr)
@@ -329,7 +350,7 @@ func echoCaller(t *testing.T, addr coreAddress, reconnect func() coreAddress) ou
 	now := time.Now()
 	req := signed(t, c.work, M{"type": "wwap.request", "version": int64(1), "request_id": newID(), "caller": c.name, "audience": addr.Identity,
 		"service_id": "echo", "input": echoContent(input), "usage": []any{"read"}, "required_profiles": []any{}, "optional_profiles": []any{},
-		"payment":   []any{M{"rail": "test-credit", "record_keeper": addr.Identity}},
+		"payment":   []any{M{"rail": terms.rail, "record_keeper": addr.Identity}},
 		"issued_at": FormatInstant(now), "expires_at": FormatInstant(now.Add(10 * time.Minute))})
 	mustCore(t, CheckRequest(req, input, OfferOf(manifest), time.Now()))
 	request := func(r *Record) M {
@@ -361,12 +382,12 @@ func echoCaller(t *testing.T, addr coreAddress, reconnect func() coreAddress) ou
 	mustCore(t, err)
 	mustCore(t, CheckQuote(req, quote, AssetsOf(manifest), time.Now()))
 	mustCore(t, CheckDocuments(quote, nil))
-	if quote.Str("rail") != "test-credit" || !maps.Equal(quote.Map("price"), testUnits("40")) {
+	if quote.Str("rail") != terms.rail || !maps.Equal(quote.Map("price"), testUnits(terms.amount)) {
 		t.Fatal("unexpected price or rail")
 	}
 	acceptance := func(key string) *Record {
 		return signed(t, c.work, M{"type": "wwap.acceptance", "version": int64(1), "operation_key": key, "caller": c.name, "audience": addr.Identity,
-			"quote_digest": quote.Digest(), "max_total": testUnits("40"), "issued_at": FormatInstant(time.Now()), "expires_at": quote.Str("expires_at")})
+			"quote_digest": quote.Digest(), "max_total": testUnits(terms.amount), "issued_at": FormatInstant(time.Now()), "expires_at": quote.Str("expires_at")})
 	}
 	key := newID()
 	a := acceptance(key)
@@ -388,6 +409,10 @@ func echoCaller(t *testing.T, addr coreAddress, reconnect func() coreAddress) ou
 			t.Fatal("missing ready operation")
 		}
 		mustCore(t, account.ApplyOperation(r.Operation))
+		// A repeated acceptance can return the operation alone (WIR-033).
+		if !repeat && (r.Receipt == nil) != (terms.amount == "0") {
+			t.Fatal("unexpected presence or absence of the receipt")
+		}
 		if r.Receipt != nil {
 			mustCore(t, account.ApplyReceipt(r.Receipt))
 		}
@@ -406,7 +431,7 @@ func echoCaller(t *testing.T, addr coreAddress, reconnect func() coreAddress) ou
 		mustCore(t, CheckManifest(store, m, addr.Identity, manifest, time.Now()))
 	} else {
 		first = read(send(accept, request(a), 200), false, false)
-		if first.Answer == nil || first.Receipt == nil || !bytes.Equal(first.Content, input) {
+		if first.Answer == nil || !bytes.Equal(first.Content, input) {
 			t.Fatal("missing first result")
 		}
 	}
@@ -425,10 +450,16 @@ func echoCaller(t *testing.T, addr coreAddress, reconnect func() coreAddress) ou
 			delete(missing, paper.Digest())
 		}
 	}
-	if r.Answer == nil || r.Receipt == nil || !bytes.Equal(r.Content, input) || len(missing) != 0 {
-		t.Fatal("lookup did not recover the answer, receipt and original papers")
+	if r.Answer == nil || !bytes.Equal(r.Content, input) || len(missing) != 0 {
+		t.Fatal("lookup did not recover the answer and original papers")
 	}
-	if first != nil && first.Operation.Digest() != r.Operation.Digest() {
+	receipt := func(reply *ReplyParts) string {
+		if reply.Receipt == nil {
+			return ""
+		}
+		return reply.Receipt.Digest()
+	}
+	if first != nil && (first.Operation.Digest() != r.Operation.Digest() || receipt(first) != receipt(r)) {
 		t.Fatal("operation changed on lookup")
 	}
 	stale := body(send(lookup, look, 422))
@@ -444,11 +475,11 @@ func echoCaller(t *testing.T, addr coreAddress, reconnect func() coreAddress) ou
 		t.Fatal("one quote accepted with two keys")
 	}
 	closed := read(send("/wwap/v1/operations/close", query("wwap.close"), 200), true, false)
-	if closed.Operation.Digest() != r.Operation.Digest() || closed.Answer != nil || closed.Content != nil || closed.Receipt == nil || closed.Receipt.Digest() != r.Receipt.Digest() {
+	if closed.Operation.Digest() != r.Operation.Digest() || closed.Answer != nil || closed.Content != nil || receipt(closed) != receipt(r) {
 		t.Fatal("wrong close reply")
 	}
-	if totals := account.Totals(); totals.Spent.String() != "40" || totals.Held.Sign() != 0 {
+	if totals := account.Totals(); totals.Spent.String() != terms.amount || totals.Held.Sign() != 0 {
 		t.Fatal("wrong caller totals", totals)
 	}
-	return outcome{quote.Digest(), a.Digest(), r.Answer.Digest(), r.Receipt.Digest(), RawDigest(r.Content)}
+	return outcome{quote.Digest(), a.Digest(), r.Answer.Digest(), receipt(r), RawDigest(r.Content)}
 }
