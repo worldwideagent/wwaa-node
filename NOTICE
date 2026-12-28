@@ -15,3 +15,8 @@ internal/wwap/data/schemas/mesh.schema.json is the unmodified WWAP Mesh schema
 from worldwideagent/wwaa-spec at 1667ff8997ec345549e6708896ad53a50b265479.
 https://github.com/worldwideagent/wwaa-spec/blob/1667ff8997ec345549e6708896ad53a50b265479/standard/schemas/mesh.schema.json
 Licensed under CC BY 4.0, https://creativecommons.org/licenses/by/4.0/
+
+internal/wwap/data/registries/report-classes.json is the unmodified registry
+from worldwideagent/wwaa-spec at 1667ff8997ec345549e6708896ad53a50b265479.
+https://github.com/worldwideagent/wwaa-spec/blob/1667ff8997ec345549e6708896ad53a50b265479/standard/registries/report-classes.json
+Licensed under CC BY 4.0, https://creativecommons.org/licenses/by/4.0/

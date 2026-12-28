@@ -565,6 +565,13 @@ func holdBody(t *testing.T, _ *holdFile, c obj) any {
 		b := bytes.Repeat([]byte{byte(i)}, int(n.(int64)))
 		body["objects"] = append(body["objects"].([]any), base64.RawURLEncoding.EncodeToString(b))
 	}
+	if op == "report" {
+		err := CheckBody(op, body)
+		if reply, ok := c["reply"].(obj); err == nil && ok {
+			err = CheckReportReply(body["report_id"].(string), reply)
+		}
+		return accepted(err)
+	}
 	if op == "get" {
 		return holdGet(t, body, c["reply"].(obj))
 	}

@@ -92,24 +92,29 @@ func repeated(class *regexp.Regexp, lo, hi int) matcher {
 
 const namePattern = `^([a-z0-9]+([.:/-][a-z0-9]+)*|[a-z][a-z0-9+.-]*:[!-~]{1,250})$`
 
+func nameLetter(c byte) bool { return c >= 'a' && c <= 'z' || c >= '0' && c <= '9' }
+
 // isName is namePattern: words with one separator between two of them, or a URI with
 // at most 250 characters behind its scheme.
 func isName(s string) bool {
-	word := func(c byte) bool { return c >= 'a' && c <= 'z' || c >= '0' && c <= '9' }
 	plain, before := s != "", false
 	for i := 0; i < len(s) && plain; i++ {
-		is := word(s[i])
+		is := nameLetter(s[i])
 		plain, before = is || before && strings.IndexByte(".:/-", s[i]) >= 0, is
 	}
 	if plain && before {
 		return true
 	}
+	return isURIName(s)
+}
+
+func isURIName(s string) bool {
 	scheme, rest, found := strings.Cut(s, ":")
 	if !found || scheme == "" || scheme[0] < 'a' || scheme[0] > 'z' || len(rest) < 1 || len(rest) > 250 {
 		return false
 	}
 	for i := range len(scheme) {
-		if !word(scheme[i]) && strings.IndexByte("+.-", scheme[i]) < 0 {
+		if !nameLetter(scheme[i]) && strings.IndexByte("+.-", scheme[i]) < 0 {
 			return false
 		}
 	}
