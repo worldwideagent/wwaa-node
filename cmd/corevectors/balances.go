@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"math/big"
-	"regexp"
 	"sort"
 	"time"
 
@@ -50,11 +49,9 @@ func balanceText(m M, key string) string {
 	return v
 }
 
-var balanceNumber = regexp.MustCompile(`^(0|[1-9][0-9]{0,37})$`)
-
 func balanceAmount(m M, key string) *big.Int {
 	v := balanceText(m, key)
-	if !balanceNumber.MatchString(v) || (key == "amount" && v == "0") {
+	if !counterPattern.MatchString(v) || (key == "amount" && v == "0") {
 		panic("balances: invalid " + key)
 	}
 	return bi(v)
