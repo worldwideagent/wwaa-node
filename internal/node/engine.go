@@ -436,8 +436,16 @@ func (n *Node) takeNow(live int) bool {
 	if !n.nowRush && !(n.rules.now && !n.nowDone && live > 0) {
 		return false
 	}
-	if !n.nowRush && n.rules.long && !(n.isNew(n.clock.Now()) && n.poor()) {
-		n.nowDone = true
+	// A first contact can grow stale before the timer takes its turn.
+	// Keep the first live turn available, and do not cut the next wait.
+	if n.cfg.Final && live == 0 {
+		n.nowDone, n.nowRush = false, false
+		n.drainHurry()
+		return false
+	}
+	if n.rules.long && !(n.isNew(n.clock.Now()) && n.poor()) {
+		n.nowDone, n.nowRush = true, false
+		n.drainHurry()
 		return false
 	}
 	n.nowDone, n.nowRush, n.tookNow = true, false, true
