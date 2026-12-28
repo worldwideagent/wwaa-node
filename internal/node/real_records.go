@@ -149,16 +149,12 @@ func (n *Node) FindTopic(ctx context.Context, topic string) (obj, error) {
 	}
 	localOnly := lookup == nil
 	if lookup != nil {
-		nodes, groups, asked, any := lookup.Result()
+		_, groups, asked, any := lookup.Result()
 		localOnly = !any
 		out["nodes_asked"], out["address_groups"] = asked, groups
 		out["incomplete"] = lookup.End() == mesh.EndLimit || lookup.End() == "stopped"
 		if len(items) == 0 {
-			if !any {
-				out["report"] = "no answer"
-			} else {
-				out["report"] = fmt.Sprintf("not found by %d nodes in %d address groups, nor by %d others", nodes, groups, asked-nodes)
-			}
+			out["report"] = notFound(lookup)
 		}
 	}
 	if !saved {

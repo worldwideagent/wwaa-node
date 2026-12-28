@@ -57,8 +57,9 @@ func (n *Node) look(ctx context.Context, k *looking, see visit) (over bool) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	type result struct {
-		p mesh.Peer
-		a *answer
+		p       mesh.Peer
+		a       *answer
+		refused bool
 	}
 	results := make(chan result, 8)
 	open := map[string]bool{}
@@ -75,8 +76,8 @@ func (n *Node) look(ctx context.Context, k *looking, see visit) (over bool) {
 				delete(k.waiting, p.ID)
 				if !n.startTask(func() {
 					region := shortened(k.target, p.Region)
-					a, _ := n.ask(ctx, p, question{region: &region, types: k.types, limit: 64, bytes: k.bytes})
-					results <- result{p, a}
+					a, err := n.ask(ctx, p, question{region: &region, types: k.types, limit: 64, bytes: k.bytes})
+					results <- result{p, a, isRefusal(err) && wwap.CodeOf(err) == wwap.NotWanted}
 				}) {
 					delete(open, p.ID)
 					return false
@@ -96,6 +97,10 @@ func (n *Node) look(ctx context.Context, k *looking, see visit) (over bool) {
 		select {
 		case r := <-results:
 			delete(open, r.p.ID)
+			if r.refused {
+				k.l.Refused(r.p.ID)
+				continue
+			}
 			if r.a == nil {
 				k.l.Silent(r.p.ID)
 				k.silent++
@@ -104,7 +109,7 @@ func (n *Node) look(ctx context.Context, k *looking, see visit) (over bool) {
 			best, found, enough := see(r.p, r.a)
 			k.hits += found
 			k.l.Reached(r.p.ID, groupOf(r.a.used, r.a.reply))
-			k.l.Take(r.p.ID, r.a.Covers, statedRegion(r.a.Found), r.a.Near, best, found)
+			k.take(r.p.ID, r.a.Answer, best, found)
 			for _, p := range r.a.Near[:min(len(r.a.Near), 16)] {
 				if p.ID != n.self.ID && !k.asked[p.ID] && slices.ContainsFunc(p.At, k.l.Usable) {
 					k.waiting[p.ID] = true
@@ -122,6 +127,17 @@ func (n *Node) look(ctx context.Context, k *looking, see visit) (over bool) {
 			return false
 		}
 	}
+}
+
+// take records a checked answer. A node that leaves something out
+// can still return useful records and name other nodes.
+func (k *looking) take(id string, a *mesh.Answer, best uint64, found int) {
+	if a.Found != nil {
+		if _, present := a.Found.Map("extensions")["left-out/1"]; present {
+			k.l.MarkLeftOut(id)
+		}
+	}
+	k.l.Take(id, a.Covers, statedRegion(a.Found), a.Near, best, found)
 }
 
 // lookEnds writes how a lookup ended.
@@ -291,8 +307,8 @@ func (n *Node) search(ctx context.Context, name, want string, onlyKnown, reach b
 				try(<-records2, "lookup")
 			}
 			if l != nil {
-				nodes, groups, asked, any := l.Result()
-				out.Asked, out.Report = asked, notFound(nodes, groups, any)
+				_, _, out.Asked, _ = l.Result()
+				out.Report = notFound(l)
 			}
 			return n.collect(ctx, out, hits, tries)
 		case <-ctx.Done():
@@ -440,11 +456,14 @@ func (n *Node) reach(ctx context.Context, r *wwap.Record, via string) hit {
 
 // notFound is the only thing that software may say about a search without a result
 // (MSH-034). It never says that something does not exist.
-func notFound(nodes, groups int, any bool) string {
-	if !any {
+func notFound(l *mesh.Lookup) string {
+	nodes, groups, _, _ := l.Result()
+	others := l.Others()
+	if nodes+others == 0 {
 		return "no answer"
 	}
-	return fmt.Sprintf("not found by %d nodes in %d address groups", nodes, groups)
+	return fmt.Sprintf("not found by %d nodes in %d address groups, nor by %d others. %d of them left something out by choice",
+		nodes, groups, others, l.LeaveOut())
 }
 
 func trimScheme(a string) string {

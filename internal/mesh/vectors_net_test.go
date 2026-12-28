@@ -443,15 +443,16 @@ func netRunPlace(t *testing.T, c netCase) any {
 // ---- lookups ----
 
 type netNode struct {
-	Region   *Region
-	Group    string
-	Near     []string
-	Revision *uint64
-	Listings int
-	Answers  json.RawMessage // true, false, or the only address label that answers
-	Covers   *bool
-	States   *Region // the region in the answer, when it is not the one that was named
-	Reached  string  // the address group of the connection, when it is not the one named
+	Region    *Region
+	Group     string
+	Near      []string
+	Revision  *uint64
+	Listings  int
+	LeavesOut bool            `json:"leaves_out"`
+	Answers   json.RawMessage // true, false, or the only address label that answers
+	Covers    *bool
+	States    *Region // the region in the answer, when it is not the one that was named
+	Reached   string  // the address group of the connection, when it is not the one named
 }
 
 // netWorld gives each group and each address label its own /16, so Group tells them apart.
@@ -559,6 +560,9 @@ func netRunLookup(t *testing.T, c netCase) any {
 		if n.Revision != nil {
 			best = *n.Revision
 		}
+		if n.LeavesOut {
+			l.MarkLeftOut(p.ID)
+		}
 		l.Answer(p.ID, covers, region, near, best, n.Listings)
 	}
 	n, g, _, _ := l.Result()
@@ -568,7 +572,11 @@ func netRunLookup(t *testing.T, c netCase) any {
 	if best := max(l.Best(), uint64(c.number(t, "own_revision"))); best > 0 {
 		revision = best
 	}
-	return netObject{"asked": asked, "end": l.End(), "covering": n, "groups": g, "others": l.Others(), "revision": revision}
+	out := netObject{"asked": asked, "end": l.End(), "covering": n, "groups": g, "others": l.Others(), "revision": revision}
+	if count := l.LeaveOut(); count > 0 {
+		out["leave_out"] = count
+	}
+	return out
 }
 
 // ---- states and the timer ----
