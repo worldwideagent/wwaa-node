@@ -1,0 +1,657 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:wwap:schema:core:1",
+  "title": "WWAP Core records, version 1",
+  "description": "core.md states the rules that a schema cannot express. A record is valid against the entry of $defs with the name of its type.",
+  "$defs": {
+    "identifier": {"type": "string", "pattern": "^[A-Za-z0-9._~-]{1,128}$"},
+    "digest": {"type": "string", "pattern": "^[a-z0-9-]{3,32}:([0-9a-f]{2}){32,128}$"},
+    "instant": {"type": "string", "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$"},
+    "counter": {"type": "string", "pattern": "^(0|[1-9][0-9]{0,37})$"},
+    "counter_above_zero": {"type": "string", "pattern": "^[1-9][0-9]{0,37}$"},
+    "name": {"type": "string", "maxLength": 256, "pattern": "^([a-z0-9]+([.:/-][a-z0-9]+)*|[a-z][a-z0-9+.-]*:[!-~]{1,250})$"},
+    "names": {"type": "array", "items": {"$ref": "#/$defs/name"}, "minItems": 0, "maxItems": 64, "uniqueItems": true},
+    "asset_id": {"type": "string", "pattern": "^[A-Za-z0-9:._-]{3,128}$"},
+    "money": {
+      "type": "object",
+      "properties": {"asset_id": {"$ref": "#/$defs/asset_id"}, "exponent": {"type": "integer", "minimum": 0, "maximum": 30}, "amount": {"$ref": "#/$defs/counter"}},
+      "required": ["asset_id", "exponent", "amount"],
+      "additionalProperties": false
+    },
+    "money_above_zero": {
+      "type": "object",
+      "properties": {"asset_id": {"$ref": "#/$defs/asset_id"}, "exponent": {"type": "integer", "minimum": 0, "maximum": 30}, "amount": {"$ref": "#/$defs/counter_above_zero"}},
+      "required": ["asset_id", "exponent", "amount"],
+      "additionalProperties": false
+    },
+    "asset": {
+      "type": "object",
+      "properties": {"asset_id": {"$ref": "#/$defs/asset_id"}, "exponent": {"type": "integer", "minimum": 0, "maximum": 30}},
+      "required": ["asset_id", "exponent"],
+      "additionalProperties": false
+    },
+    "content": {
+      "type": "object",
+      "properties": {"media_type": {"type": "string", "minLength": 1, "maxLength": 255}, "size": {"$ref": "#/$defs/counter"}, "digest": {"$ref": "#/$defs/digest"}},
+      "required": ["media_type", "size", "digest"],
+      "additionalProperties": false
+    },
+    "key_id": {"type": "string", "pattern": "^k[0-9a-f]{32}$"},
+    "key": {
+      "type": "object",
+      "properties": {"key_id": {"$ref": "#/$defs/key_id"}, "suite": {"$ref": "#/$defs/name"}, "public_key": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,8192}$"}},
+      "required": ["key_id", "suite", "public_key"],
+      "additionalProperties": false
+    },
+    "signatures": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {"suite": {"$ref": "#/$defs/name"}, "key_id": {"$ref": "#/$defs/key_id"}, "value": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,66475}$"}},
+        "required": ["suite", "key_id", "value"],
+        "additionalProperties": false
+      },
+      "minItems": 1,
+      "maxItems": 16
+    },
+    "payment_pair": {
+      "type": "object",
+      "properties": {"rail": {"$ref": "#/$defs/name"}, "record_keeper": {"$ref": "#/$defs/digest"}},
+      "required": ["rail", "record_keeper"],
+      "additionalProperties": false
+    },
+    "extensions": {"type": "object", "additionalProperties": true, "description": "The values of the extensions of core.md stand in this list under the name of the extension"},
+    "keep-delegations/1": {"type": "array", "items": {"$ref": "#/$defs/digest"}, "minItems": 0, "maxItems": 1024, "uniqueItems": true, "description": "In wwap.identity, sorted"},
+    "subject-to-availability/1": {"const": true, "description": "In wwap.quote"},
+    "charge/1": {"type": "array", "items": {"$ref": "#/$defs/counter"}, "minItems": 0, "maxItems": 64, "description": "In wwap.answer, one amount for each payee of the quote"},
+    "reversible-until/1": {"$ref": "#/$defs/instant"},
+    "records-lost/1": {"$ref": "#/$defs/instant"},
+    "charge-until/1": {"$ref": "#/$defs/instant"},
+    "rehash/1": {
+      "type": "object",
+      "properties": {"algorithm": {"type": "string", "pattern": "^[a-z0-9-]{3,32}$"}, "digests": {"type": "array", "items": {"$ref": "#/$defs/digest"}, "minItems": 1, "maxItems": 1024, "uniqueItems": true}},
+      "required": ["algorithm", "digests"],
+      "additionalProperties": false,
+      "description": "In wwap.identity, in order of sequence"
+    },
+    "critical_extensions": {"type": "array", "items": {"type": "string", "minLength": 1, "maxLength": 300}, "minItems": 0, "maxItems": 64, "uniqueItems": true},
+    "payee": {
+      "type": "object",
+      "properties": {"identity": {"$ref": "#/$defs/digest"}, "role": {"$ref": "#/$defs/name"}, "amount": {"$ref": "#/$defs/counter"}},
+      "required": ["identity", "role", "amount"],
+      "additionalProperties": false
+    },
+    "terms": {
+      "type": "object",
+      "properties": {
+        "rights": {"$ref": "#/$defs/names"},
+        "deliver_within_seconds": {"type": "integer", "minimum": 1, "maximum": 31536000},
+        "retain_seconds": {"type": "integer", "minimum": 0, "maximum": 3153600000, "description": "At least 86400 when the price is above zero"},
+        "refund": {"$ref": "#/$defs/name"},
+        "documents": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {"title": {"type": "string", "minLength": 1, "maxLength": 300}, "content": {"$ref": "#/$defs/content"}},
+            "required": ["title", "content"],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 64,
+          "description": "Together with the goods of its order at most 2097152 bytes"
+        },
+        "payees": {"type": "array", "items": {"$ref": "#/$defs/payee"}, "minItems": 0, "maxItems": 64, "description": "The amounts add up to the price"}
+      },
+      "required": ["rights", "deliver_within_seconds", "retain_seconds", "refund", "documents", "payees"],
+      "additionalProperties": false
+    },
+    "wwap.key-set": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "wwap.key-set"},
+        "version": {"const": 1},
+        "keys": {"type": "array", "items": {"$ref": "#/$defs/key"}, "minItems": 1, "maxItems": 16},
+        "threshold": {"type": "integer", "minimum": 1, "maximum": 16}
+      },
+      "required": ["type", "version", "keys", "threshold"],
+      "additionalProperties": false
+    },
+    "wwap.identity": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "wwap.identity"},
+        "version": {"const": 1},
+        "sequence": {"$ref": "#/$defs/counter"},
+        "identity": {"anyOf": [{"$ref": "#/$defs/digest"}, {"type": "null"}]},
+        "previous": {"anyOf": [{"$ref": "#/$defs/digest"}, {"type": "null"}]},
+        "keys": {"type": "array", "items": {"$ref": "#/$defs/key"}, "minItems": 1, "maxItems": 16},
+        "threshold": {"type": "integer", "minimum": 1, "maximum": 16},
+        "next": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {"keys_digest": {"$ref": "#/$defs/digest"}, "threshold": {"type": "integer", "minimum": 1, "maximum": 16}},
+              "required": ["keys_digest", "threshold"],
+              "additionalProperties": false
+            },
+            {"type": "null"}
+          ]
+        },
+        "nonce": {"$ref": "#/$defs/identifier"},
+        "issued_at": {"$ref": "#/$defs/instant"},
+        "signatures": {"$ref": "#/$defs/signatures"},
+        "extensions": {"$ref": "#/$defs/extensions"},
+        "critical_extensions": {"$ref": "#/$defs/critical_extensions"}
+      },
+      "required": ["type", "version", "sequence", "identity", "previous", "keys", "threshold", "next", "nonce", "issued_at", "signatures"],
+      "additionalProperties": false
+    },
+    "wwap.delegation": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "wwap.delegation"},
+        "version": {"const": 1},
+        "delegation_id": {"$ref": "#/$defs/identifier"},
+        "identity": {"$ref": "#/$defs/digest"},
+        "identity_sequence": {"$ref": "#/$defs/counter"},
+        "key": {"$ref": "#/$defs/key"},
+        "purposes": {"type": "array", "items": {"$ref": "#/$defs/name"}, "minItems": 1, "maxItems": 16, "uniqueItems": true},
+        "limits": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "asset_id": {"$ref": "#/$defs/asset_id"},
+              "exponent": {"type": "integer", "minimum": 0, "maximum": 30},
+              "record_keeper": {"anyOf": [{"$ref": "#/$defs/digest"}, {"type": "null"}]},
+              "max_per_operation": {"$ref": "#/$defs/counter"},
+              "max_total": {"$ref": "#/$defs/counter"}
+            },
+            "required": ["asset_id", "exponent", "record_keeper", "max_per_operation", "max_total"],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 64
+        },
+        "not_before": {"$ref": "#/$defs/instant"},
+        "expires_at": {"$ref": "#/$defs/instant"},
+        "signatures": {"$ref": "#/$defs/signatures"},
+        "extensions": {"$ref": "#/$defs/extensions"},
+        "critical_extensions": {"$ref": "#/$defs/critical_extensions"}
+      },
+      "required": ["type", "version", "delegation_id", "identity", "identity_sequence", "key", "purposes", "limits", "not_before", "expires_at", "signatures"],
+      "additionalProperties": false
+    },
+    "wwap.revocation": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "wwap.revocation"},
+        "version": {"const": 1},
+        "identity": {"$ref": "#/$defs/digest"},
+        "identity_sequence": {"$ref": "#/$defs/counter"},
+        "delegation_ids": {"type": "array", "items": {"$ref": "#/$defs/identifier"}, "minItems": 1, "maxItems": 256, "uniqueItems": true},
+        "effective_at": {"$ref": "#/$defs/instant"},
+        "reason": {"type": "string", "minLength": 1, "maxLength": 500},
+        "signatures": {"$ref": "#/$defs/signatures"},
+        "extensions": {"$ref": "#/$defs/extensions"},
+        "critical_extensions": {"type": "array", "items": {"type": "string"}, "minItems": 0, "maxItems": 0}
+      },
+      "required": ["type", "version", "identity", "identity_sequence", "delegation_ids", "effective_at", "reason", "signatures"],
+      "additionalProperties": false
+    },
+    "wwap.manifest": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "wwap.manifest"},
+        "version": {"const": 1},
+        "issuer": {"$ref": "#/$defs/digest"},
+        "identity_records": {"type": "array", "items": {"type": "object"}, "minItems": 1, "maxItems": 256},
+        "delegations": {"type": "array", "items": {"type": "object"}, "minItems": 0, "maxItems": 64},
+        "revocations": {"type": "array", "items": {"type": "object"}, "minItems": 0, "maxItems": 256},
+        "revision": {"$ref": "#/$defs/counter"},
+        "issued_at": {"$ref": "#/$defs/instant"},
+        "expires_at": {"$ref": "#/$defs/instant"},
+        "profiles": {"$ref": "#/$defs/names"},
+        "services": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "service_id": {"$ref": "#/$defs/identifier"},
+              "kind": {"$ref": "#/$defs/name"},
+              "title": {"type": "string", "minLength": 1, "maxLength": 200},
+              "description": {"type": "string", "minLength": 1, "maxLength": 2000},
+              "input_types": {"type": "array", "items": {"type": "string", "minLength": 1, "maxLength": 255}, "minItems": 1, "maxItems": 32},
+              "output_types": {"type": "array", "items": {"type": "string", "minLength": 1, "maxLength": 255}, "minItems": 1, "maxItems": 32},
+              "rights": {"$ref": "#/$defs/names"},
+              "price_hint": {"$ref": "#/$defs/money"},
+              "extensions": {"$ref": "#/$defs/extensions"}
+            },
+            "required": ["service_id", "kind", "title", "description", "input_types", "output_types", "rights"],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 1024
+        },
+        "endpoints": {
+          "type": "object",
+          "properties": {
+            "https": {"type": "array", "items": {"type": "string", "pattern": "^https://[^/?#@\\s]+$", "maxLength": 2048}, "minItems": 1, "maxItems": 16},
+            "frame-websocket": {"type": "array", "items": {"type": "string", "pattern": "^wss://[^/?#@\\s]+$", "maxLength": 2048}, "minItems": 1, "maxItems": 16},
+            "frame-stream": {"type": "array", "items": {"type": "string", "pattern": "^tls://[^/?#@\\s]+$", "maxLength": 2048}, "minItems": 1, "maxItems": 16}
+          },
+          "additionalProperties": {"type": "array", "items": {"type": "string", "minLength": 1, "maxLength": 2048}, "minItems": 1, "maxItems": 16}
+        },
+        "suites": {"type": "array", "items": {"$ref": "#/$defs/name"}, "minItems": 1, "maxItems": 16, "uniqueItems": true},
+        "limits": {
+          "type": "object",
+          "properties": {"max_body_bytes": {"$ref": "#/$defs/counter"}, "max_operation_seconds": {"type": "integer", "minimum": 1, "maximum": 31536000}},
+          "required": ["max_body_bytes", "max_operation_seconds"],
+          "additionalProperties": false
+        },
+        "assets": {"type": "array", "items": {"$ref": "#/$defs/asset"}, "minItems": 0, "maxItems": 64},
+        "payment": {"type": "array", "items": {"$ref": "#/$defs/payment_pair"}, "minItems": 1, "maxItems": 32, "uniqueItems": true},
+        "signatures": {"$ref": "#/$defs/signatures"},
+        "extensions": {"$ref": "#/$defs/extensions"},
+        "critical_extensions": {"$ref": "#/$defs/critical_extensions"}
+      },
+      "required": [
+        "type",
+        "version",
+        "issuer",
+        "identity_records",
+        "delegations",
+        "revocations",
+        "revision",
+        "issued_at",
+        "expires_at",
+        "profiles",
+        "services",
+        "endpoints",
+        "suites",
+        "limits",
+        "assets",
+        "payment",
+        "signatures"
+      ],
+      "additionalProperties": false
+    },
+    "wwap.request": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "wwap.request"},
+        "version": {"const": 1},
+        "request_id": {"$ref": "#/$defs/identifier"},
+        "caller": {"$ref": "#/$defs/digest"},
+        "audience": {"$ref": "#/$defs/digest"},
+        "service_id": {"$ref": "#/$defs/identifier"},
+        "input": {"$ref": "#/$defs/content"},
+        "usage": {"$ref": "#/$defs/names"},
+        "payment": {"type": "array", "items": {"$ref": "#/$defs/payment_pair"}, "minItems": 0, "maxItems": 32, "uniqueItems": true},
+        "required_profiles": {"$ref": "#/$defs/names"},
+        "optional_profiles": {"$ref": "#/$defs/names"},
+        "issued_at": {"$ref": "#/$defs/instant"},
+        "expires_at": {"$ref": "#/$defs/instant"},
+        "signatures": {"$ref": "#/$defs/signatures"},
+        "extensions": {"$ref": "#/$defs/extensions"},
+        "critical_extensions": {"$ref": "#/$defs/critical_extensions"}
+      },
+      "required": [
+        "type",
+        "version",
+        "request_id",
+        "caller",
+        "audience",
+        "service_id",
+        "input",
+        "usage",
+        "payment",
+        "required_profiles",
+        "optional_profiles",
+        "issued_at",
+        "expires_at",
+        "signatures"
+      ],
+      "additionalProperties": false
+    },
+    "wwap.quote": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "wwap.quote"},
+        "version": {"const": 1},
+        "quote_id": {"$ref": "#/$defs/identifier"},
+        "issuer": {"$ref": "#/$defs/digest"},
+        "caller": {"$ref": "#/$defs/digest"},
+        "request_digest": {"$ref": "#/$defs/digest"},
+        "service_id": {"$ref": "#/$defs/identifier"},
+        "terms": {"$ref": "#/$defs/terms"},
+        "price": {"$ref": "#/$defs/money"},
+        "rail": {"$ref": "#/$defs/name"},
+        "record_keeper": {"$ref": "#/$defs/digest"},
+        "selected_profiles": {"$ref": "#/$defs/names"},
+        "issued_at": {"$ref": "#/$defs/instant"},
+        "expires_at": {"$ref": "#/$defs/instant"},
+        "signatures": {"$ref": "#/$defs/signatures"},
+        "extensions": {"$ref": "#/$defs/extensions"},
+        "critical_extensions": {"$ref": "#/$defs/critical_extensions"}
+      },
+      "required": [
+        "type",
+        "version",
+        "quote_id",
+        "issuer",
+        "caller",
+        "request_digest",
+        "service_id",
+        "terms",
+        "price",
+        "rail",
+        "record_keeper",
+        "selected_profiles",
+        "issued_at",
+        "expires_at",
+        "signatures"
+      ],
+      "additionalProperties": false
+    },
+    "wwap.acceptance": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "wwap.acceptance"},
+        "version": {"const": 1},
+        "operation_key": {"$ref": "#/$defs/identifier"},
+        "caller": {"$ref": "#/$defs/digest"},
+        "audience": {"$ref": "#/$defs/digest"},
+        "quote_digest": {"$ref": "#/$defs/digest"},
+        "max_total": {"$ref": "#/$defs/money"},
+        "issued_at": {"$ref": "#/$defs/instant"},
+        "expires_at": {"$ref": "#/$defs/instant"},
+        "signatures": {"$ref": "#/$defs/signatures"},
+        "extensions": {"$ref": "#/$defs/extensions"},
+        "critical_extensions": {"$ref": "#/$defs/critical_extensions"}
+      },
+      "required": ["type", "version", "operation_key", "caller", "audience", "quote_digest", "max_total", "issued_at", "expires_at", "signatures"],
+      "additionalProperties": false
+    },
+    "wwap.operation": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "wwap.operation"},
+        "version": {"const": 1},
+        "operation_id": {"$ref": "#/$defs/identifier"},
+        "operation_key": {"$ref": "#/$defs/identifier"},
+        "issuer": {"$ref": "#/$defs/digest"},
+        "caller": {"$ref": "#/$defs/digest"},
+        "acceptance_digest": {"$ref": "#/$defs/digest"},
+        "state": {"enum": ["accepted", "unknown", "ready", "failed", "refused"]},
+        "revision": {"$ref": "#/$defs/counter_above_zero"},
+        "recorded_at": {"$ref": "#/$defs/instant"},
+        "answer_digest": {"anyOf": [{"$ref": "#/$defs/digest"}, {"type": "null"}]},
+        "receipt_digest": {"anyOf": [{"$ref": "#/$defs/digest"}, {"type": "null"}]},
+        "code": {"anyOf": [{"type": "string", "pattern": "^[A-Z][A-Z_]{1,63}$"}, {"type": "null"}]},
+        "signatures": {"$ref": "#/$defs/signatures"},
+        "extensions": {"$ref": "#/$defs/extensions"},
+        "critical_extensions": {"$ref": "#/$defs/critical_extensions"}
+      },
+      "required": [
+        "type",
+        "version",
+        "operation_id",
+        "operation_key",
+        "issuer",
+        "caller",
+        "acceptance_digest",
+        "state",
+        "revision",
+        "recorded_at",
+        "answer_digest",
+        "receipt_digest",
+        "code",
+        "signatures"
+      ],
+      "additionalProperties": false
+    },
+    "wwap.answer": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "wwap.answer"},
+        "version": {"const": 1},
+        "operation_key": {"$ref": "#/$defs/identifier"},
+        "issuer": {"$ref": "#/$defs/digest"},
+        "audience": {"$ref": "#/$defs/digest"},
+        "acceptance_digest": {"$ref": "#/$defs/digest"},
+        "content": {"$ref": "#/$defs/content"},
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {"digest": {"$ref": "#/$defs/digest"}, "title": {"type": "string", "minLength": 1, "maxLength": 300}, "role": {"$ref": "#/$defs/name"}},
+            "required": ["digest", "title", "role"],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 1024
+        },
+        "limits": {"type": "array", "items": {"type": "string", "minLength": 1, "maxLength": 1000}, "minItems": 0, "maxItems": 64},
+        "issued_at": {"$ref": "#/$defs/instant"},
+        "signatures": {"$ref": "#/$defs/signatures"},
+        "extensions": {"$ref": "#/$defs/extensions"},
+        "critical_extensions": {"$ref": "#/$defs/critical_extensions"}
+      },
+      "required": ["type", "version", "operation_key", "issuer", "audience", "acceptance_digest", "content", "sources", "limits", "issued_at", "signatures"],
+      "additionalProperties": false
+    },
+    "wwap.receipt": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "wwap.receipt"},
+        "version": {"const": 1},
+        "receipt_id": {"$ref": "#/$defs/identifier"},
+        "revision": {"$ref": "#/$defs/counter_above_zero"},
+        "previous": {"anyOf": [{"$ref": "#/$defs/digest"}, {"type": "null"}]},
+        "issuer": {"$ref": "#/$defs/digest"},
+        "caller": {"$ref": "#/$defs/digest"},
+        "provider": {"$ref": "#/$defs/digest"},
+        "operation_key": {"$ref": "#/$defs/identifier"},
+        "acceptance_digest": {"$ref": "#/$defs/digest"},
+        "answer_digest": {"anyOf": [{"$ref": "#/$defs/digest"}, {"type": "null"}]},
+        "rail": {"$ref": "#/$defs/name"},
+        "charged": {"$ref": "#/$defs/money"},
+        "returned": {"$ref": "#/$defs/money"},
+        "still_chargeable": {"$ref": "#/$defs/money"},
+        "payees": {"type": "array", "items": {"$ref": "#/$defs/payee"}, "minItems": 0, "maxItems": 64},
+        "status": {"enum": ["booked", "settled", "reversed"]},
+        "recorded_at": {"$ref": "#/$defs/instant"},
+        "signatures": {"$ref": "#/$defs/signatures"},
+        "extensions": {"$ref": "#/$defs/extensions"},
+        "critical_extensions": {"$ref": "#/$defs/critical_extensions"}
+      },
+      "required": [
+        "type",
+        "version",
+        "receipt_id",
+        "revision",
+        "previous",
+        "issuer",
+        "caller",
+        "provider",
+        "operation_key",
+        "acceptance_digest",
+        "answer_digest",
+        "rail",
+        "charged",
+        "returned",
+        "still_chargeable",
+        "payees",
+        "status",
+        "recorded_at",
+        "signatures"
+      ],
+      "additionalProperties": false
+    },
+    "wwap.paid-in": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "wwap.paid-in"},
+        "version": {"const": 1},
+        "issuer": {"$ref": "#/$defs/digest"},
+        "book": {"anyOf": [{"$ref": "#/$defs/digest"}, {"type": "null"}]},
+        "name": {"type": "string", "pattern": "^outside:[!-.0-~]{1,64}/[ -~]{1,135}$"},
+        "account": {"type": "string", "pattern": "^(missing|(book:)?[a-z0-9-]{3,32}:([0-9a-f]{2}){32,128})$"},
+        "amount": {"$ref": "#/$defs/money_above_zero"},
+        "rule": {"type": "string", "minLength": 1, "maxLength": 200},
+        "reversible_until": {"anyOf": [{"$ref": "#/$defs/instant"}, {"type": "null"}]},
+        "issued_at": {"$ref": "#/$defs/instant"},
+        "signatures": {"$ref": "#/$defs/signatures"},
+        "extensions": {"$ref": "#/$defs/extensions"},
+        "critical_extensions": {"$ref": "#/$defs/critical_extensions"}
+      },
+      "required": ["type", "version", "issuer", "book", "name", "account", "amount", "rule", "reversible_until", "issued_at", "signatures"],
+      "additionalProperties": false
+    },
+    "wwap.paid-out": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "wwap.paid-out"},
+        "version": {"const": 1},
+        "issuer": {"$ref": "#/$defs/digest"},
+        "book": {"anyOf": [{"$ref": "#/$defs/digest"}, {"type": "null"}]},
+        "name": {"type": "string", "pattern": "^outside:[!-.0-~]{1,64}/[ -~]{1,135}$"},
+        "account": {"type": "string", "pattern": "^(missing|(book:)?[a-z0-9-]{3,32}:([0-9a-f]{2}){32,128})$"},
+        "amount": {"$ref": "#/$defs/money_above_zero"},
+        "for": {"anyOf": [{"$ref": "#/$defs/digest"}, {"type": "null"}], "description": "null exactly when account is missing"},
+        "rule": {"type": "string", "minLength": 1, "maxLength": 200},
+        "issued_at": {"$ref": "#/$defs/instant"},
+        "signatures": {"$ref": "#/$defs/signatures"},
+        "extensions": {"$ref": "#/$defs/extensions"},
+        "critical_extensions": {"$ref": "#/$defs/critical_extensions"}
+      },
+      "required": ["type", "version", "issuer", "book", "name", "account", "amount", "for", "rule", "issued_at", "signatures"],
+      "additionalProperties": false
+    },
+    "wwap.lookup": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "wwap.lookup"},
+        "version": {"const": 1},
+        "caller": {"$ref": "#/$defs/digest"},
+        "audience": {"$ref": "#/$defs/digest"},
+        "operation_key": {"$ref": "#/$defs/identifier"},
+        "acceptance_digest": {"$ref": "#/$defs/digest"},
+        "nonce": {"$ref": "#/$defs/identifier"},
+        "issued_at": {"$ref": "#/$defs/instant"},
+        "signatures": {"$ref": "#/$defs/signatures"},
+        "extensions": {"$ref": "#/$defs/extensions"},
+        "critical_extensions": {"$ref": "#/$defs/critical_extensions"}
+      },
+      "required": ["type", "version", "caller", "audience", "operation_key", "acceptance_digest", "nonce", "issued_at", "signatures"],
+      "additionalProperties": false
+    },
+    "wwap.close": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "wwap.close"},
+        "version": {"const": 1},
+        "caller": {"$ref": "#/$defs/digest"},
+        "audience": {"$ref": "#/$defs/digest"},
+        "operation_key": {"$ref": "#/$defs/identifier"},
+        "acceptance_digest": {"$ref": "#/$defs/digest"},
+        "nonce": {"$ref": "#/$defs/identifier"},
+        "issued_at": {"$ref": "#/$defs/instant"},
+        "signatures": {"$ref": "#/$defs/signatures"},
+        "extensions": {"$ref": "#/$defs/extensions"},
+        "critical_extensions": {"$ref": "#/$defs/critical_extensions"}
+      },
+      "required": ["type", "version", "caller", "audience", "operation_key", "acceptance_digest", "nonce", "issued_at", "signatures"],
+      "additionalProperties": false
+    },
+    "wwap.open-operations": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "wwap.open-operations"},
+        "version": {"const": 1},
+        "caller": {"$ref": "#/$defs/digest"},
+        "audience": {"$ref": "#/$defs/digest"},
+        "since": {"anyOf": [{"$ref": "#/$defs/instant"}, {"type": "null"}]},
+        "after": {"anyOf": [{"$ref": "#/$defs/digest"}, {"type": "null"}]},
+        "nonce": {"$ref": "#/$defs/identifier"},
+        "issued_at": {"$ref": "#/$defs/instant"},
+        "signatures": {"$ref": "#/$defs/signatures"},
+        "extensions": {"$ref": "#/$defs/extensions"},
+        "critical_extensions": {"$ref": "#/$defs/critical_extensions"}
+      },
+      "required": ["type", "version", "caller", "audience", "since", "after", "nonce", "issued_at", "signatures"],
+      "additionalProperties": false
+    },
+    "wwap.open-operations-list": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "wwap.open-operations-list"},
+        "version": {"const": 1},
+        "issuer": {"$ref": "#/$defs/digest"},
+        "caller": {"$ref": "#/$defs/digest"},
+        "nonce": {"$ref": "#/$defs/identifier"},
+        "identity_sequence": {"$ref": "#/$defs/counter"},
+        "revocations": {"type": "array", "items": {"$ref": "#/$defs/digest"}, "minItems": 0, "maxItems": 1024, "uniqueItems": true},
+        "operations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "acceptance_digest": {"$ref": "#/$defs/digest"},
+              "operation_key": {"$ref": "#/$defs/identifier"},
+              "caller": {"$ref": "#/$defs/digest"},
+              "provider": {"$ref": "#/$defs/digest"},
+              "record_keeper": {"$ref": "#/$defs/digest"},
+              "order_digest": {"anyOf": [{"$ref": "#/$defs/digest"}, {"type": "null"}]},
+              "state": {"enum": ["accepted", "unknown", "ready", "failed"]},
+              "still_chargeable": {"$ref": "#/$defs/money"},
+              "delegation": {"anyOf": [{"$ref": "#/$defs/digest"}, {"type": "null"}]}
+            },
+            "required": ["acceptance_digest", "operation_key", "caller", "provider", "record_keeper", "order_digest", "state", "still_chargeable", "delegation"],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 1024
+        },
+        "other": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {"type": {"$ref": "#/$defs/name"}, "digest": {"$ref": "#/$defs/digest"}, "open": {"$ref": "#/$defs/money"}},
+            "required": ["type", "digest", "open"],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 1024
+        },
+        "balances": {"type": "array", "items": {"$ref": "#/$defs/money_above_zero"}, "minItems": 0, "maxItems": 1024},
+        "more": {"type": "boolean"},
+        "recorded_at": {"$ref": "#/$defs/instant"},
+        "signatures": {"$ref": "#/$defs/signatures"},
+        "extensions": {"$ref": "#/$defs/extensions"},
+        "critical_extensions": {"$ref": "#/$defs/critical_extensions"}
+      },
+      "required": ["type", "version", "issuer", "caller", "nonce", "identity_sequence", "revocations", "operations", "other", "balances", "more", "recorded_at", "signatures"],
+      "additionalProperties": false
+    }
+  },
+  "oneOf": [
+    {"$ref": "#/$defs/wwap.identity"},
+    {"$ref": "#/$defs/wwap.delegation"},
+    {"$ref": "#/$defs/wwap.revocation"},
+    {"$ref": "#/$defs/wwap.manifest"},
+    {"$ref": "#/$defs/wwap.request"},
+    {"$ref": "#/$defs/wwap.quote"},
+    {"$ref": "#/$defs/wwap.acceptance"},
+    {"$ref": "#/$defs/wwap.operation"},
+    {"$ref": "#/$defs/wwap.answer"},
+    {"$ref": "#/$defs/wwap.receipt"},
+    {"$ref": "#/$defs/wwap.paid-in"},
+    {"$ref": "#/$defs/wwap.paid-out"},
+    {"$ref": "#/$defs/wwap.lookup"},
+    {"$ref": "#/$defs/wwap.close"},
+    {"$ref": "#/$defs/wwap.open-operations"},
+    {"$ref": "#/$defs/wwap.open-operations-list"}
+  ]
+}

@@ -20,12 +20,18 @@ func main() {
 	os.Exit(code)
 }
 
+var draftGroups = map[string]func(env, M) any{}
+
 func run(args []string, in io.Reader, out io.Writer) (int, error) {
+	draft := len(args) > 0 && args[0] == "-draft"
+	if draft {
+		args = args[1:]
+	}
 	if len(args) == 1 && args[0] == "-stdin" {
-		return 0, answer(in, out)
+		return 0, answerEdition(in, out, draft)
 	}
 	if len(args) == 0 || len(args) > 3 || args[0] == "-stdin" {
-		return 0, fmt.Errorf("usage: corevectors -stdin | ROOT [FILTER [v]]")
+		return 0, fmt.Errorf("usage: corevectors [-draft] (-stdin | ROOT [FILTER [v]])")
 	}
 	filter := ""
 	if len(args) > 1 {
@@ -49,7 +55,7 @@ func run(args []string, in io.Reader, out io.Writer) (int, error) {
 		if err != nil {
 			return 0, fmt.Errorf("%s: %w", file, err)
 		}
-		results, err := evaluate(name, group, false)
+		results, err := evaluate(name, group, false, draft)
 		if err != nil {
 			return 0, err
 		}
@@ -85,7 +91,8 @@ func run(args []string, in io.Reader, out io.Writer) (int, error) {
 
 // answer leaves absent groups for the external scorer to count as unsupported.
 // A failure inside a known handler is an answer, so it cannot become an omission.
-func answer(in io.Reader, out io.Writer) error {
+func answer(in io.Reader, out io.Writer) error { return answerEdition(in, out, false) }
+func answerEdition(in io.Reader, out io.Writer, draft bool) error {
 	b, err := io.ReadAll(in)
 	if err != nil {
 		return err
@@ -100,7 +107,7 @@ func answer(in io.Reader, out io.Writer) error {
 	}
 	output := M{}
 	for name, group := range input {
-		results, err := evaluate(name, group, true)
+		results, err := evaluate(name, group, true, draft)
 		if err != nil {
 			return err
 		}
@@ -123,7 +130,7 @@ type caseResult struct {
 	supported bool
 }
 
-func evaluate(name string, value any, blind bool) ([]caseResult, error) {
+func evaluate(name string, value any, blind, draft bool) ([]caseResult, error) {
 	d, _ := value.(M)
 	cases, _ := d["cases"].([]any)
 	if name == "" || len(cases) == 0 {
@@ -131,6 +138,9 @@ func evaluate(name string, value any, blind bool) ([]caseResult, error) {
 	}
 	recs, _ := d["records"].(M)
 	f := groups[name]
+	if draft && draftGroups[name] != nil {
+		f = draftGroups[name]
+	}
 	seen := map[string]bool{}
 	var results []caseResult
 	for _, item := range cases {

@@ -1,0 +1,164 @@
+package main
+
+import (
+	w "github.com/worldwideagent/wwaa-node/internal/wwap"
+	"maps"
+	"os"
+	"testing"
+)
+
+// New input histories use only the record collection of the bundled
+// edition. No case names, generated draft files or stored answers are needed.
+func draftInputs(t *testing.T, group string) env {
+	t.Helper()
+	data, err := os.ReadFile("../../spec/vectors/core/" + group + ".json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	records := must(w.ParseStrictDepth(data, 300)).(M)["records"].(M)
+	return env{records}
+}
+
+func operationTrial(e env, actions ...any) []any {
+	accept := M{"do": "accept", "at": "2026-12-22T10:00:30Z", "acceptance": "acceptance"}
+	c := M{"quotes": []any{"quote"}, "balance": "10000000", "steps": append([]any{accept}, actions...)}
+	return draftOperations(e, c).([]any)
+}
+
+func TestDraftRestoreKeepsAnIndependentSnapshot(t *testing.T) {
+	e := draftInputs(t, "operations")
+	got := operationTrial(e,
+		M{"do": "back_up", "at": "2026-12-22T10:00:38Z"},
+		M{"do": "finish", "state": "ready", "at": "2026-12-22T10:00:40Z"},
+		M{"do": "restore", "at": "2026-12-22T10:00:45Z"},
+		M{"do": "lookup", "record": "lookup-10:01", "at": "2026-12-22T10:01:00Z"},
+		M{"do": "finish", "state": "ready", "at": "2026-12-22T10:01:05Z"},
+		M{"do": "rebuild", "at": "2026-12-22T10:01:10Z"},
+		M{"do": "restore", "at": "2026-12-22T10:01:15Z"},
+		M{"do": "close", "record": "close", "at": "2026-12-22T10:01:30Z"},
+		M{"do": "rebuild", "at": "2026-12-22T10:01:45Z"},
+		M{"do": "lookup", "record": "lookup-10:02", "at": "2026-12-22T10:02:00Z"})
+	if got[4].(M)["state"] != "accepted" || got[5].(M)["error"] != w.Busy ||
+		got[8].(M)["state"] != "accepted" || got[10].(M)["state"] != "ready" {
+		t.Fatalf("restore must not repeat work or change the saved copy: %v", got)
+	}
+}
+
+func TestDraftStoredBeforeDeadlineDoesNotChargeTwice(t *testing.T) {
+	e := draftInputs(t, "operations")
+	got := operationTrial(e,
+		M{"do": "store", "at": "2026-12-22T10:10:29Z"},
+		M{"do": "store", "at": "2026-12-22T10:10:31Z"},
+		M{"do": "finish", "state": "ready", "at": "2026-12-22T10:30:00Z"},
+		M{"do": "refund", "amount": "250000", "at": "2026-12-22T10:31:00Z"},
+		M{"do": "back_up", "at": "2026-12-22T10:31:10Z"},
+		M{"do": "refund", "amount": "500000", "at": "2026-12-22T10:32:00Z"},
+		M{"do": "restore", "at": "2026-12-22T10:32:10Z"},
+		M{"do": "refund", "amount": "500000", "at": "2026-12-22T10:32:20Z"},
+		M{"do": "rebuild", "at": "2026-12-22T10:32:30Z"},
+		M{"do": "refund", "amount": "500000", "at": "2026-12-22T10:33:00Z"})
+	if got[3].(M)["state"] != "ready" || got[4].(M)["returns"] != "250000" ||
+		got[6].(M)["returns"] != "250000" || got[8].(M)["error"] != w.Busy ||
+		got[10].(M)["returns"] != "0" {
+		t.Fatalf("unexpected cumulative refund: %v", got)
+	}
+}
+
+func TestDraftReissueBindsFirstStoredAnswer(t *testing.T) {
+	e := draftInputs(t, "operations")
+	e.recs["receipt"] = draftInputs(t, "replies").recs["receipt"]
+	changed := maps.Clone(e.recs["answer"].(M))
+	changed["limits"] = []any{"Different scope"}
+	e.recs["changed"] = changed
+	got := operationTrial(e,
+		M{"do": "finish", "state": "ready", "at": "2026-12-22T10:01:02Z", "stored": []any{"operation-ready", "answer", "receipt"}},
+		M{"do": "sign_again", "record": "operation-ready", "at": "2026-12-22T10:03:00Z"},
+		M{"do": "sign_again", "record": "changed", "at": "2026-12-22T10:03:01Z"},
+		M{"do": "sign_again", "record": "answer", "at": "2026-12-22T10:03:02Z"})
+	if got[2].(M)["digest"] != e.ok("operation-ready", "wwap.operation").Digest() ||
+		got[3].(M)["error"] != w.BindingMismatch || got[4].(M)["digest"] != e.ok("answer", "wwap.answer").Digest() {
+		t.Fatalf("changed signed body: %v", got)
+	}
+}
+
+func TestDraftReissueNeedsAnIssuedRecord(t *testing.T) {
+	e := draftInputs(t, "operations")
+	got := operationTrial(e,
+		M{"do": "finish", "state": "ready", "at": "2026-12-22T10:01:02Z"},
+		M{"do": "sign_again", "record": "operation-ready", "at": "2026-12-22T10:03:00Z"})
+	if got[2].(M)["error"] != w.BindingMismatch {
+		t.Fatalf("candidate supplied its own proof: %v", got)
+	}
+}
+
+func TestDraftRecomputedReferenceMustMatch(t *testing.T) {
+	e := draftInputs(t, "operations")
+	close := maps.Clone(e.recs["close"].(M))
+	close["acceptance_digest"] = draftDigest(e.recs["acceptance"].(M), draftTestAlgorithm)
+	e.recs["alternate"] = close
+	c := M{"quotes": []any{"quote"}, "algorithms": []any{w.DigestName, draftTestAlgorithm},
+		"steps": []any{
+			M{"do": "accept", "at": "2026-12-22T10:00:30Z", "acceptance": "acceptance"},
+			M{"do": "close", "at": "2026-12-22T10:01:30Z", "record": "alternate"}}}
+	last := func() M { return draftOperations(e, c).([]any)[1].(M) }
+	if last()["state"] != "accepted" {
+		t.Fatal(last())
+	}
+	close["acceptance_digest"] = draftDigest(e.recs["quote"].(M), draftTestAlgorithm)
+	if last()["error"] != w.OperationKeyConflict {
+		t.Fatal(last())
+	}
+	delete(c, "algorithms")
+	if last()["error"] != w.UnsupportedSuite {
+		t.Fatal(last())
+	}
+}
+
+func TestDraftFirstReissueUsesTheStoredBody(t *testing.T) {
+	e := draftInputs(t, "operations")
+	e.recs["receipt"] = draftInputs(t, "replies").recs["receipt"]
+	alt := maps.Clone(e.recs["operation-ready"].(M))
+	alt["operation_id"] = e.recs["receipt"].(M)["receipt_id"]
+	e.recs["alt"] = alt
+	stored := []any{"receipt", "operation-ready", "answer"}
+	got := operationTrial(e,
+		M{"do": "finish", "state": "ready", "at": "2026-12-22T10:01:02Z", "stored": stored},
+		M{"do": "sign_again", "record": "alt", "at": "2026-12-22T10:02:00Z"},
+		M{"do": "sign_again", "record": "operation-ready", "at": "2026-12-22T10:03:01Z"})
+	if got[1].(M)["state"] != "ready" || got[2].(M)["error"] != w.BindingMismatch ||
+		got[3].(M)["digest"] != e.ok("operation-ready", "wwap.operation").Digest() {
+		t.Fatalf("replaced stored operation: %v", got)
+	}
+	broken := maps.Clone(e.recs["receipt"].(M))
+	broken["receipt_id"] = alt["operation_key"]
+	e.recs["broken"] = broken
+	got = operationTrial(e,
+		M{"do": "finish", "state": "ready", "at": "2026-12-22T10:01:02Z", "stored": []any{"broken", "operation-ready", "answer"}},
+		M{"do": "finish", "state": "ready", "at": "2026-12-22T10:01:02Z", "stored": stored})
+	if got[1].(M)["error"] != w.BindingMismatch || got[2].(M)["state"] != "ready" {
+		t.Fatalf("inconsistent records changed the operation: %v", got)
+	}
+}
+
+func TestDraftKeeperFirstReissueAfterCopy(t *testing.T) {
+	e := draftInputs(t, "record-keepers")
+	e.recs["receipt"] = draftInputs(t, "set-aside").recs["receipt-by-keeper"]
+	alt := maps.Clone(e.recs["receipt"].(M))
+	alt["receipt_id"] = alt["operation_key"]
+	e.recs["alt"] = alt
+	reserve := keeperAction("reserve", "")
+	reserve["stored"] = []any{"receipt"}
+	second := maps.Clone(reserve)
+	second["at"] = "2026-12-22T10:01:01Z"
+	quote := "quote-kept-apart"
+	c := M{"record_keeper": e.recs[quote].(M)["record_keeper"], "quotes": []any{quote}, "steps": []any{
+		reserve, second, keeperAction("copy", ""),
+		M{"do": "sign_again", "copy": "other", "at": "2026-12-22T10:02:00Z", "record": "alt"},
+		M{"do": "sign_again", "copy": "other", "at": "2026-12-22T10:03:00Z", "record": "receipt"},
+	}}
+	got := draftGroups["core/record-keepers"](e, c).([]any)
+	if got[0].(M)["error"] != w.BindingMismatch || got[1].(M)["state"] != "accepted" ||
+		got[3].(M)["error"] != w.BindingMismatch || got[4].(M)["digest"] != e.ok("receipt", "wwap.receipt").Digest() {
+		t.Fatalf("receipt changed across copy: %v", got)
+	}
+}
