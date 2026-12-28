@@ -167,6 +167,29 @@ func TestPutCount(t *testing.T) {
 	if wwap.CodeOf(CheckBody("put", body(bare, nil))) != wwap.Malformed {
 		t.Fatal("consents whose book is not in the put")
 	}
+	// Exactly 80 records of term evidence beside 16 counted objects.
+	for _, statement := range []string{"stop", "rescue"} {
+		cosign := map[string]any{"type": "wwap.cosign", "version": int64(1), "statement": statement, "subject": digest}
+		mixed := append([]any{book}, copies(15, card)...)
+		mixed = append(mixed, copies(40, consent)...)
+		mixed = append(mixed, copies(40, cosign)...)
+		if err := CheckBody("put", body(mixed, nil)); err != nil {
+			t.Fatal(err)
+		}
+		mixed[1] = consent
+		if wwap.CodeOf(CheckBody("put", body(mixed, nil))) != wwap.Malformed {
+			t.Fatal("81 records of term evidence")
+		}
+		mixed[1] = card
+		cosign["subject"] = wwap.RawDigest([]byte("a different book"))
+		if wwap.CodeOf(CheckBody("put", body(mixed, nil))) != wwap.Malformed {
+			t.Fatal("statement about an absent book")
+		}
+		cosign["subject"], cosign["statement"] = digest, "cover"
+		if wwap.CodeOf(CheckBody("put", body(mixed, nil))) != wwap.Malformed {
+			t.Fatal("unrelated statement")
+		}
+	}
 	recs := []map[string]any{book}
 	for range 20 {
 		recs = append(recs, consent)
@@ -186,7 +209,7 @@ func TestPutCount(t *testing.T) {
 		t.Fatal("a frame of 17 ordinary records")
 	}
 	one := map[string]any{"name": wwap.RawDigest([]byte{1}), "status": "kept", "code": nil, "known": nil}
-	results := make([]any, 57)
+	results := make([]any, 96)
 	for i := range results {
 		results[i] = one
 	}
@@ -197,6 +220,6 @@ func TestPutCount(t *testing.T) {
 	results = append(results, one)
 	reply["results"] = results
 	if wwap.CodeOf(CheckBody("put-reply", reply)) != wwap.Malformed {
-		t.Fatal("58 results")
+		t.Fatal("97 results")
 	}
 }

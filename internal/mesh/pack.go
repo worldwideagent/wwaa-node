@@ -190,9 +190,9 @@ func putOf(v any) (Put, error) { // MSH-022
 	return p, checkPutBytes(p)
 }
 
-// countedPut is how many objects MSH-021 counts. A book-consent whose book is in
-// the same put is not counted (MSH-044).
-func countedPut(records []map[string]any, objects int) int {
+// countTermEvidence recognizes only statements and consents about a book
+// that travels with them (MSH-021, MSH-044).
+func countTermEvidence(records []map[string]any) int {
 	books := map[string]bool{}
 	for _, r := range records {
 		if r["type"] != "wwap.book" {
@@ -202,25 +202,33 @@ func countedPut(records []map[string]any, objects int) int {
 			books[d] = true
 		}
 	}
-	free := 0
+	count := 0
 	for _, r := range records {
-		if r["type"] != "wwap.book-consent" {
-			continue
+		var subject string
+		switch r["type"] {
+		case "wwap.book-consent":
+			subject, _ = r["book_record"].(string)
+		case "wwap.cosign":
+			if r["statement"] == "stop" || r["statement"] == "rescue" {
+				subject, _ = r["subject"].(string)
+			}
 		}
-		if s, _ := r["book_record"].(string); books[s] {
-			free++
+		if books[subject] {
+			count++
 		}
 	}
-	return len(records) + objects - free
+	return count
 }
 
-// putWithin: at most 57 records and 16 other objects, and 1 to 16 once the consents
-// of a book in the same put are left out (MSH-021, MSH-044).
 func putWithin(records []map[string]any, objects int) error {
 	if len(records) > wwap.MaxPutRecords || objects > wwap.MaxPutObjects {
 		return wwap.Refuse(wwap.Malformed, "a put has at most %d records and %d objects", wwap.MaxPutRecords, wwap.MaxPutObjects)
 	}
-	if n := countedPut(records, objects); n < 1 || n > wwap.MaxPutObjects {
+	evidence := countTermEvidence(records)
+	if evidence > wwap.MaxTermEvidence {
+		return wwap.Refuse(wwap.Malformed, "a put has at most %d term statements and consents", wwap.MaxTermEvidence)
+	}
+	if n := len(records) + objects - evidence; n < 1 || n > wwap.MaxPutObjects {
 		return wwap.Refuse(wwap.Malformed, "a put has 1 to 16 objects and not %d", n)
 	}
 	return nil
@@ -431,7 +439,7 @@ func (f *putFiller) fits(i, n, encoded int, record map[string]any) bool {
 	} else {
 		objs++
 	}
-	if len(recs) > wwap.MaxPutRecords || objs > wwap.MaxPutObjects || countedPut(recs, objs) > wwap.MaxPutObjects {
+	if putWithin(recs, objs) != nil {
 		return false
 	}
 	return f.bytes+n <= packMaxPutBytes && f.body+encoded <= packBodyRoom

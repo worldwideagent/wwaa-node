@@ -17,11 +17,13 @@ import (
 
 // Sizes of mesh.md section 12.
 const (
-	PieceBytes     = 262144  // object and piece of a file
-	MaxPutBytes    = 1048576 // together in one put
-	MaxPutObjects  = 16      // MSH-021, after the consents of MSH-044 are left out
-	MaxPutRecords  = 57      // records in one put; the receipt has one result for each
-	MaxParcelFrame = 190000  // before the encoding
+	PieceBytes      = 262144  // object and piece of a file
+	MaxPutBytes     = 1048576 // together in one put
+	MaxPutObjects   = 16      // MSH-021, excluding term evidence
+	MaxTermEvidence = 80      // consents and stop or rescue statements about books in the put
+	MaxPutRecords   = MaxPutObjects + MaxTermEvidence
+	MaxListBytes    = 16777216 // MSH-070
+	MaxParcelFrame  = 190000   // before the encoding
 )
 
 // SlotLife is the longest period of a record with a slot (MSH-007).
@@ -194,6 +196,39 @@ func (r *Record) listingStructure() error {
 		if strings.HasPrefix(t.(string), "/wwap/") {
 			return fail(Malformed, "topics below /wwap/ are reserved for roles")
 		}
+	}
+	ext := r.Map("extensions")
+	if v, ok := ext[ExtRefusalList]; ok { // MSH-070
+		_, contact := ext[ExtContact]
+		if r.Str("kind") != "module" || r.Obj["withdrawn"] != true && (r.Str("summary") == "" || !contact) {
+			return fail(Malformed, "a refusal list needs a module listing with its criteria and contact")
+		}
+		if file, ok := v.(map[string]any); ok {
+			size := num(file["size"])
+			if size.Sign() <= 0 || size.Cmp(big.NewInt(MaxListBytes)) > 0 {
+				return fail(Malformed, "a refusal list must have 1 to %d bytes", MaxListBytes)
+			}
+			if PiecesOf(size).Cmp(num(file["count"])) != 0 {
+				return fail(BindingMismatch, "the number of pieces does not fit this refusal list")
+			}
+		}
+	}
+	return nil
+}
+
+// checkLeftOut validates the count and the ordered list references (MSH-066).
+func checkLeftOut(v any) error {
+	if err := CheckForm(ExtLeftOut, v); err != nil {
+		return err
+	}
+	var issuer, id string
+	for _, item := range v.(map[string]any)["lists"].([]any) {
+		ref := item.(map[string]any)
+		who, which := ref["issuer"].(string), ref["listing_id"].(string)
+		if who < issuer || who == issuer && which <= id {
+			return fail(Malformed, "left-out lists must be ordered by issuer and listing_id")
+		}
+		issuer, id = who, which
 	}
 	return nil
 }
