@@ -134,7 +134,7 @@ func caseOffer(t *testing.T, c nodeCase) any {
 	for i, o := range f.records {
 		offered = append(offered, all[o])
 		if slices.Contains(refuses, all[o]) {
-			n.refusedBy(f, i, peer)
+			n.refusedBy(f, i, peer, "")
 			continue
 		}
 		n.hasCopy(o, peer)

@@ -81,6 +81,12 @@ func LooksAgain(copies int, then map[string]bool, contacts []string, last, now t
 		slices.ContainsFunc(contacts, func(id string) bool { return !then[id] })
 }
 
+// RefusalWait is separate from the wait for a copy that was not
+// returned. A shortage of copies never shortens this day (MSH-035).
+func RefusalWait(refused, now time.Time) bool {
+	return !refused.IsZero() && now.Sub(refused) < copyRest
+}
+
 // GetsAgain tells whether a node that kept this revision and does not return it gets it
 // once more in its turn. returned is how many nodes returned it in this lookup.
 func GetsAgain(offered, now time.Time, returned int) bool {

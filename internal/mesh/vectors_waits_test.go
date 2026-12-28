@@ -169,12 +169,13 @@ func netRunNextNeighbour(t *testing.T, c netCase) any {
 // netRunOffers goes through the answered nodes like publishKey in package node.
 func netRunOffers(t *testing.T, c netCase) any {
 	var nodes []struct {
-		ID         string
-		Region     *Region
-		Group      string
-		Returned   bool
-		Status     any    // a word, or an error
-		KeptBefore *int64 `json:"kept_before"`
+		ID            string
+		Region        *Region
+		Group         string
+		Returned      bool
+		Status        any    // a word, or an error
+		KeptBefore    *int64 `json:"kept_before"`
+		RefusedBefore *int64 `json:"refused_before"`
 	}
 	c.read(t, "answered", &nodes)
 	l, returned, at := &Lookup{target: *c.region(t, "key")}, 0, map[string]int{}
@@ -192,6 +193,9 @@ func netRunOffers(t *testing.T, c netCase) any {
 			placing.Kept(x.Group)
 			continue
 		}
+		if x.RefusedBefore != nil && RefusalWait(netAt(-*x.RefusedBefore), netEpoch) {
+			continue
+		}
 		over := x.KeptBefore != nil
 		if over && !GetsAgain(netAt(-*x.KeptBefore), netEpoch, returned) {
 			continue
@@ -202,4 +206,10 @@ func netRunOffers(t *testing.T, c netCase) any {
 		}
 	}
 	return netObject{"offered": offered, "known_copies": known}
+}
+
+func TestRefusalAtOneDay(t *testing.T) {
+	if !RefusalWait(netAt(-86399), netEpoch) || RefusalWait(netAt(-86400), netEpoch) || RefusalWait(time.Time{}, netEpoch) {
+		t.Fatal("expected the wait to end exactly one day after NOT_WANTED")
+	}
 }

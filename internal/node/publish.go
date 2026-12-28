@@ -16,8 +16,9 @@ type own struct {
 	keys []*ownKey
 	done bool // its publishing has begun, so it is no new record any more
 
-	kept map[string]time.Time // who answered `kept` or `known` for this revision: the last offer to it (MSH-035)
-	over map[string]bool      // of these, who answered a later lookup without the record. It is passed over until it returns it
+	notWanted map[string]time.Time // last explicit NOT_WANTED per peer for this revision
+	kept      map[string]time.Time // who answered `kept` or `known` for this revision: the last offer to it (MSH-035)
+	over      map[string]bool      // of these, who answered a later lookup without the record. It is passed over until it returns it
 
 	foreign bool // somebody else signed it, and the operator handed it over (MSH-035: anyone may offer a valid record)
 }
@@ -405,6 +406,9 @@ func (n *Node) publishKey(ctx context.Context, o *own, k *ownKey, fresh bool) (o
 			continue
 		}
 		offer := n.offerFor(o, *p, load)
+		if len(offer.records) == 0 {
+			continue
+		}
 		offer.key = k
 		if !load.whole(offer.size) {
 			r.next = p
@@ -495,6 +499,9 @@ func (n *Node) offerToMet(ctx context.Context, o *own, k *ownKey, r *round) {
 	for _, p := range met {
 		load := purposeOf(ctx).load
 		offer := n.offerFor(o, p, load)
+		if len(offer.records) == 0 {
+			continue
+		}
 		if offer.key = k; !load.whole(offer.size) {
 			return
 		}
@@ -620,13 +627,17 @@ func (n *Node) offerFor(o *own, p mesh.Peer, load *load) *offer {
 	}
 	evidence, first := sizeOf(n.evidenceFor(o.rec)), sizeOf(o.rec.Obj)
 	f, records := &offer{records: []*own{o}, one: evidence + first, size: int64(evidence + first + 100 + resultSize)}, first
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	now := n.clock.Now()
+	if mesh.RefusalWait(o.notWanted[p.ID], now) {
+		return &offer{}
+	}
 	if !n.rules.pack || o.foreign {
 		return f
 	}
-	n.mu.Lock()
-	defer n.mu.Unlock()
 	for _, x := range n.records {
-		if x.rec == o.rec || x.foreign || unlistedNode(x.rec) || !x.lacks(p) {
+		if x.rec == o.rec || x.foreign || unlistedNode(x.rec) || !x.lacks(p) || mesh.RefusalWait(x.notWanted[p.ID], now) {
 			continue
 		}
 		more := sizeOf(x.rec.Obj)
@@ -691,6 +702,11 @@ func (n *Node) put(ctx context.Context, p mesh.Peer, f *offer) (group string, ke
 			} else {
 				n.tried(att)
 			}
+			if wwap.CodeOf(err) == wwap.NotWanted {
+				for i := range f.records {
+					n.refusedBy(f, i, p, wwap.NotWanted)
+				}
+			}
 			n.busyFor(p.ID, err)
 			return "", false
 		}
@@ -716,7 +732,7 @@ func (n *Node) put(ctx context.Context, p mesh.Peer, f *offer) (group string, ke
 				continue
 			}
 			code, _ := one["code"].(string)
-			n.refusedBy(f, i, p)
+			n.refusedBy(f, i, p, code)
 			n.log("put_refused", obj{"peer": n.nameLocked(p.ID), "code": code, "type": f.records[i].rec.Type})
 		}
 		return groupOf(a, r), got["results"].([]any)[0].(obj)["status"] != "refused"
@@ -743,10 +759,18 @@ func (n *Node) hasCopy(o *own, p mesh.Peer) {
 }
 
 // refusedBy counts a node that refused record i of an offer at the key of the lookup, and at each other key that it covers.
-func (n *Node) refusedBy(f *offer, i int, p mesh.Peer) {
+func (n *Node) refusedBy(f *offer, i int, p mesh.Peer, code string) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	for _, k := range f.records[i].keys {
+	o := f.records[i]
+	if n.cfg.Final && code == wwap.NotWanted {
+		if o.notWanted == nil {
+			o.notWanted = map[string]time.Time{}
+		}
+		o.notWanted[p.ID] = n.clock.Now()
+		n.changed.Store(true)
+	}
+	for _, k := range o.keys {
 		if i == 0 && k == f.key || p.Region != nil && p.Region.Contains(k.at) {
 			k.refused[p.ID] = true
 		}
