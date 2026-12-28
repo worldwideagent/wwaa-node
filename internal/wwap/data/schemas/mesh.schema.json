@@ -239,6 +239,12 @@
       "minProperties": 1
     },
     "placement/1": {"type": "array", "items": {"type": "object", "properties": {"status": {"type": "string", "enum": ["none", "paid", "unknown"]}, "payer": {"anyOf": [{"$ref": "urn:wwap:schema:core:1#/$defs/digest"}, {"type": "null"}]}, "amount": {"anyOf": [{"$ref": "urn:wwap:schema:core:1#/$defs/money"}, {"type": "null"}]}}, "required": ["status", "payer", "amount"], "additionalProperties": false}, "minItems": 0, "maxItems": 1024},
+    "contact/1": {"type": "array", "items": {"type": "string", "pattern": "^[a-z][a-z0-9+.-]*:[!-~]+$", "maxLength": 250}, "minItems": 1, "maxItems": 4, "uniqueItems": true},
+    "left-out/1": {"type": "object", "properties": {"count": {"type": "string", "pattern": "^[1-9][0-9]{0,37}$"}, "lists": {"type": "array", "items": {"type": "object", "properties": {"issuer": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"}, "listing_id": {"$ref": "urn:wwap:schema:core:1#/$defs/identifier"}}, "required": ["issuer", "listing_id"], "additionalProperties": false}, "minItems": 0, "maxItems": 8, "uniqueItems": true}}, "required": ["count", "lists"], "additionalProperties": false},
+    "refusal-list/1": {"anyOf": [{"type": "object", "properties": {"name": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"}, "root": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"}, "count": {"$ref": "urn:wwap:schema:core:1#/$defs/counter"}, "size": {"$ref": "urn:wwap:schema:core:1#/$defs/counter"}}, "required": ["name", "root", "count", "size"], "additionalProperties": false}, {"type": "null"}]},
+    "advisory/1": {"anyOf": [{"type": "object", "properties": {"target": {"enum": ["document", "rule", "program", "profile", "suite"]}, "name": {"type": "string", "minLength": 1, "maxLength": 200}, "effect": {"const": "warn"}}, "required": ["target", "name", "effect"], "additionalProperties": false}, {"type": "object", "properties": {"target": {"const": "profile"}, "name": {"type": "string", "minLength": 1, "maxLength": 200}, "effect": {"const": "stop-feature"}}, "required": ["target", "name", "effect"], "additionalProperties": false}, {"type": "object", "properties": {"target": {"const": "suite"}, "name": {"type": "string", "minLength": 1, "maxLength": 200}, "effect": {"const": "retire-suite"}}, "required": ["target", "name", "effect"], "additionalProperties": false}]},
+    "mesh.about": {"anyOf": [{"type": "object", "properties": {"object": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"}}, "required": ["object"], "additionalProperties": false}, {"type": "object", "properties": {"issuer": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"}, "listing_id": {"anyOf": [{"$ref": "urn:wwap:schema:core:1#/$defs/identifier"}, {"type": "null"}]}}, "required": ["issuer", "listing_id"], "additionalProperties": false}]},
+    "mesh.refusal": {"type": "object", "properties": {"about": {"$ref": "#/$defs/mesh.about"}, "class": {"$ref": "urn:wwap:schema:core:1#/$defs/name"}, "until": {"$ref": "urn:wwap:schema:core:1#/$defs/instant"}}, "required": ["about", "class", "until"], "additionalProperties": false, "description": "One line of a refusal list, MSH-070"},
     "body.find": {"type": "object", "properties": {"record": {"type": "object"}, "evidence": {"$ref": "urn:wwap:schema:bodies:1#/$defs/evidence"}}, "required": ["record", "evidence"], "additionalProperties": false},
     "body.find-reply": {
       "type": "object",
@@ -264,7 +270,7 @@
       "type": "object",
       "properties": {
         "evidence": {"$ref": "urn:wwap:schema:bodies:1#/$defs/evidence"},
-        "records": {"type": "array", "items": {"type": "object", "required": ["type", "version"]}, "minItems": 0, "maxItems": 57},
+        "records": {"type": "array", "items": {"type": "object", "required": ["type", "version"]}, "minItems": 0, "maxItems": 96},
         "objects": {"type": "array", "items": {"type": "string", "pattern": "^[A-Za-z0-9_-]+$"}, "minItems": 0, "maxItems": 16},
         "receipt": {"type": "boolean"}
       },
@@ -274,11 +280,34 @@
     "body.put-reply": {
       "type": "object",
       "properties": {
-        "results": {"type": "array", "items": {"type": "object", "properties": {"name": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"}, "status": {"type": "string", "enum": ["kept", "known", "refused"]}, "code": {"anyOf": [{"type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,63}$"}, {"type": "null"}]}, "known": {"anyOf": [{"$ref": "urn:wwap:schema:core:1#/$defs/digest"}, {"type": "null"}]}}, "required": ["name", "status", "code", "known"], "additionalProperties": false}, "minItems": 1, "maxItems": 57},
+        "results": {"type": "array", "items": {"anyOf": [{"type": "object", "properties": {"name": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"}, "status": {"enum": ["kept", "known"]}, "code": {"type": "null"}, "known": {"type": "null"}}, "required": ["name", "status", "code", "known"], "additionalProperties": false}, {"type": "object", "properties": {"name": {"$ref": "urn:wwap:schema:core:1#/$defs/digest"}, "status": {"const": "refused"}, "code": {"type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,63}$"}, "known": {"anyOf": [{"$ref": "urn:wwap:schema:core:1#/$defs/digest"}, {"type": "null"}]}}, "required": ["name", "status", "code", "known"], "additionalProperties": false}]}, "minItems": 1, "maxItems": 96},
         "held": {"anyOf": [{"$ref": "#/$defs/wwap.held"}, {"type": "null"}]},
         "evidence": {"$ref": "urn:wwap:schema:bodies:1#/$defs/evidence"}
       },
       "required": ["results", "held", "evidence"],
+      "additionalProperties": false
+    },
+    "body.report": {
+      "type": "object",
+      "properties": {
+        "report_id": {"type": "string", "pattern": "^[A-Za-z0-9._~-]{22,128}$"},
+        "about": {"$ref": "#/$defs/mesh.about"},
+        "class": {"$ref": "urn:wwap:schema:core:1#/$defs/name"},
+        "reason": {"type": "string", "minLength": 1, "maxLength": 2000},
+        "reply_to": {"anyOf": [{"type": "string", "minLength": 1, "maxLength": 500}, {"type": "null"}]}
+      },
+      "required": ["report_id", "about", "class", "reason", "reply_to"],
+      "additionalProperties": false
+    },
+    "body.report-reply": {
+      "type": "object",
+      "properties": {
+        "report_id": {"type": "string", "pattern": "^[A-Za-z0-9._~-]{22,128}$"},
+        "state": {"enum": ["not-held", "received", "kept", "refused"]},
+        "at": {"$ref": "urn:wwap:schema:core:1#/$defs/instant"},
+        "text": {"anyOf": [{"type": "string", "minLength": 1, "maxLength": 1000}, {"type": "null"}]}
+      },
+      "required": ["report_id", "state", "at", "text"],
       "additionalProperties": false
     }
   }

@@ -53,6 +53,9 @@ const (
 	ExtChargeUntil     = "charge-until/1"
 	ExtRecordsLost     = "records-lost/1"
 	ExtFilter          = "filter/1"
+	ExtContact         = "contact/1"
+	ExtLeftOut         = "left-out/1"
+	ExtRefusalList     = "refusal-list/1"
 	ExtPlacement       = "placement/1"
 )
 
@@ -76,6 +79,9 @@ var extRules = map[string]extRule{
 	ExtChargeUntil: {[]string{"wwap.receipt"}, false, checkInstantExt},
 	ExtRecordsLost: {[]string{"wwap.manifest"}, false, checkInstantExt},
 	ExtCharge:      {[]string{"wwap.answer"}, true, checkByDef(ExtCharge)},
+	ExtContact:     {[]string{"wwap.node", "wwap.listing"}, false, checkByDef(ExtContact)},
+	ExtLeftOut:     {[]string{"wwap.found"}, false, checkLeftOut},
+	ExtRefusalList: {[]string{"wwap.listing"}, false, checkByDef(ExtRefusalList)},
 	ExtFilter:      {[]string{"wwap.find"}, true, CheckFilter},
 	ExtPlacement:   {[]string{"wwap.found", "wwap.answer"}, true, checkPlacement},
 }

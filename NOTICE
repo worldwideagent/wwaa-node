@@ -10,3 +10,8 @@ cmd/corevectors/core.schema.json is the unmodified WWAP Core schema from
 worldwideagent/wwaa-spec at 78dbc5e726edda0cd02833ba480983cacb8ad9a9.
 https://github.com/worldwideagent/wwaa-spec/blob/78dbc5e726edda0cd02833ba480983cacb8ad9a9/standard/schemas/core.schema.json
 Licensed under CC BY 4.0, https://creativecommons.org/licenses/by/4.0/
+
+internal/wwap/data/schemas/mesh.schema.json is the unmodified WWAP Mesh schema
+from worldwideagent/wwaa-spec at 1667ff8997ec345549e6708896ad53a50b265479.
+https://github.com/worldwideagent/wwaa-spec/blob/1667ff8997ec345549e6708896ad53a50b265479/standard/schemas/mesh.schema.json
+Licensed under CC BY 4.0, https://creativecommons.org/licenses/by/4.0/
