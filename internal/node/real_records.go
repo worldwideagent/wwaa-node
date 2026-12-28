@@ -13,7 +13,52 @@ import (
 	"github.com/worldwideagent/wwaa-node/internal/wwap"
 )
 
-// FindTopic returns verified current listings and the coverage of the lookup (MSH-033, MSH-034).
+// A topic lookup can see several revisions of one slot, in any order.
+// Resolve replacements before filtering by topic or withdrawal (MSH-006/007).
+type topicListings map[string]*topicListing
+
+type topicListing struct {
+	mark   mesh.Mark
+	record *wwap.Record
+	from   string
+}
+
+func (list topicListings) add(r *wwap.Record, from string, now time.Time) {
+	slot := mesh.SlotOf(r)
+	item := list[slot]
+	if item == nil {
+		item = &topicListing{mark: mesh.Mark{Revision: -1}}
+		list[slot] = item
+	}
+	revision := mesh.RevisionOf(r)
+	if revision > item.mark.Revision {
+		item.record, item.from = r, from
+	}
+	item.mark.Take(revision, r.Digest(), r.Time("issued_at"), now)
+}
+
+// Check the holder again under one lock. A new mark can arrive during the lookup.
+func (n *Node) topicItems(list topicListings, topic string) []any {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	now := n.clock.Now()
+	items := []any{}
+	for slot, item := range list {
+		r := item.record
+		if item.mark.Contradicted() || r.Obj["withdrawn"] == true || !slices.Contains(r.Arr("topics"), any(topic)) || mesh.CheckPeriod(r, now) != nil {
+			continue
+		}
+		mark := n.hold.MarkOf(slot, now)
+		if mark != nil && mark.Revision >= item.mark.Revision && (mark.Contradicted() || mark.Compare(item.mark.Revision, r.Digest()) != "same") {
+			continue
+		}
+		items = append(items, obj{"digest": r.Digest(), "issuer": r.Str("issuer"), "listing_id": r.Str("listing_id"), "title": r.Str("title"),
+			"revision": r.Str("revision"), "from": item.from})
+	}
+	return items
+}
+
+// FindTopic returns verified listings as of the lookup and its coverage (MSH-033, MSH-034).
 func (n *Node) FindTopic(ctx context.Context, topic string) (obj, error) {
 	done, ok := n.enterTask()
 	if !ok {
@@ -23,32 +68,28 @@ func (n *Node) FindTopic(ctx context.Context, topic string) (obj, error) {
 	if err := mesh.CheckTopic(topic); err != nil {
 		return nil, fmt.Errorf("the topic is invalid; use slash-separated names such as /example/demo: %w", err)
 	}
-	records := map[string]*wwap.Record{}
-	from := map[string]string{}
-	local, _ := n.localAnswer(mesh.KeyOf("topic", topic), []string{"wwap.listing"})
+	list := topicListings{}
+	key := mesh.KeyOf("topic", topic)
+	local, _ := n.localAnswer(key, []string{"wwap.listing"})
 	for _, r := range local {
-		if r.Obj["withdrawn"] != true && slices.Contains(r.Arr("topics"), any(topic)) {
-			records[r.Digest()], from[r.Digest()] = r, "own store"
-		}
+		list.add(r, "own store", n.clock.Now())
 	}
 	var lookup *mesh.Lookup
 	if n.running.Load() {
-		lookup = n.lookup(ctx, mesh.KeyOf("topic", topic), []string{"wwap.listing"}, mesh.Goal{Wanted: 64}, func(p mesh.Peer, a *answer) (uint64, int, bool) {
+		lookup = n.lookup(ctx, key, []string{"wwap.listing"}, mesh.Goal{Wanted: 64}, func(p mesh.Peer, a *answer) (uint64, int, bool) {
 			found := 0
 			for _, r := range a.Records {
-				if r.Type == "wwap.listing" && r.Obj["withdrawn"] != true && slices.Contains(r.Arr("topics"), any(topic)) {
-					records[r.Digest()], from[r.Digest()] = r, p.ID
-					found++
+				if r.Type == "wwap.listing" {
+					list.add(r, p.ID, n.clock.Now())
+					if r.Obj["withdrawn"] != true && slices.Contains(r.Arr("topics"), any(topic)) {
+						found++
+					}
 				}
 			}
 			return 0, found, false
 		})
 	}
-	items := []any{}
-	for name, r := range records {
-		items = append(items, obj{"digest": name, "issuer": r.Str("issuer"), "listing_id": r.Str("listing_id"), "title": r.Str("title"),
-			"revision": r.Str("revision"), "from": from[name]})
-	}
+	items := n.topicItems(list, topic)
 	slices.SortFunc(items, func(a, b any) int { return cmp.Compare(a.(obj)["digest"].(string), b.(obj)["digest"].(string)) })
 	out := obj{"topic": topic, "items": items, "nodes_asked": 0, "address_groups": 0, "incomplete": false, "report": ""}
 	if lookup == nil && len(items) == 0 {
