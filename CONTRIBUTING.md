@@ -117,3 +117,42 @@ local-only result can still include the old listing, with a warning in
 ## Sign-off
 
 Sign off every commit with `git commit -s`. This adds a `Signed-off-by` line stating that you wrote the contribution or have the right to submit it under the Apache License, Version 2.0.
+
+## Exchange a purchase with another implementation
+
+`TestCoreHTTPS` exercises the Core library on IPv4 loopback. It uses two
+fresh identities, real SLH-DSA signatures, the test certificate from Go's
+`httptest`, and 40 units of `test:credit` at exponent 2. It runs both ends
+in Go by default. This test adds no routes to the mesh node.
+
+```sh
+go test -race -count=1 -run '^TestCoreHTTPS$' ./internal/wwap
+go test -c -o /tmp/wwaa-core.test ./internal/wwap
+```
+
+To replace either end, start that test binary with
+`-test.run=^TestCoreHTTPS$ -test.timeout=180s` under a test driver.
+Use one JSON object per line on standard input and output. An address has
+`url` (an HTTPS origin on 127.0.0.1), `identity` (the provider digest)
+and `ca` (one DER certificate in standard base64). Trust that certificate
+only for this test. Keep hostname and signature verification on.
+
+| Set `WWAA_CORE_ROLE` to | What the driver does |
+| --- | --- |
+| `provider` | Read the address. Buy one echo. Expect a lost first response. Recover with a fresh signed lookup, then close standard input. |
+| `caller` | Send one address. Serve the result on the first acceptance. |
+| `recover` | Send one address. Commit the result, then drop the connection before sending any reply. Send a second address for the same identity after restarting the provider. |
+
+Use service `echo`, a UTF-8 string with media type
+`text/plain; charset=utf-8`, use `read`, and rail `test-credit` with the
+provider keeping the record. Return the exact input bytes. The Go caller
+checks the signed manifest, quote, outcome and lookup papers. It repeats
+the lookup nonce, repeats the acceptance, tries a different key on the
+same quote and closes the completed operation. The Go provider reopens its
+journal in the same process after committing the answer and receipt.
+
+Compare the final JSON object with the other implementation's records.
+`quote`, `acceptance`, `answer` and `receipt` are record digests.
+`content` is the digest of the raw answer bytes. Require a successful test
+exit as well. The last line on a normal run is Go's `PASS`. These control
+messages are local to the test. All protocol records travel over HTTPS.
