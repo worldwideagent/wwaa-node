@@ -223,11 +223,21 @@ func (n *Node) signSlot(o obj, changed bool) (*wwap.Record, error) {
 	return r, nil
 }
 
+// renewalLife ends when the record or the signing delegation expires,
+// whichever comes first (MSH-007, MSH-035).
+func (n *Node) renewalLife(r *wwap.Record) time.Duration {
+	until := r.Time("expires_at")
+	if end, ok := n.self.delegationExpiry(); ok && end.Before(until) && n.self.signs(r) {
+		until = end
+	}
+	return max(0, until.Sub(r.Time("issued_at")))
+}
+
 // renewAt is a random instant between a quarter and a half of the life of a record (MSH-035). It is drawn from the
 // secret of the node and the name of the record, so a restart does not draw again and nobody else can foresee it.
 func (n *Node) renewAt(r *wwap.Record) time.Time {
 	from := r.Time("issued_at")
-	quarter := r.Time("expires_at").Sub(from) / 4
+	quarter := n.renewalLife(r) / 4
 	part := float64(binary.BigEndian.Uint64(derive(n.self.drawing(), "renew "+r.Digest(), 8))>>11) / (1 << 53)
 	return from.Add(quarter + time.Duration(part*float64(quarter)))
 }
