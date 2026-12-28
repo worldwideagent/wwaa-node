@@ -643,10 +643,14 @@ func packHasRecord(t *testing.T, dir string, wanted func(*wwap.Record) bool) boo
 // Only run joins the mesh again. Another command on a folder that has left must not sign a new node record.
 func TestCommandsAfterLeaving(t *testing.T) {
 	a := makeNode(t, folder(t), "a", strings.Repeat("f", 32), "")
-	a.start(t)
-	if own, _ := mustStatus(t, a.dir)["own"].([]any); len(own) != 1 {
-		t.Fatalf("own records %v", own)
+	// The control socket can answer before the node signs its first record.
+	hasOwnRecord := func() bool {
+		own, _ := mustStatus(t, a.dir)["own"].([]any)
+		return len(own) == 1
 	}
+	a.start(t)
+	defer a.stop(t)
+	waitFor(t, 10*time.Second, hasOwnRecord)
 	mustCommand(t, "leave", "-data", a.dir)
 	select {
 	case <-a.done:
@@ -664,11 +668,7 @@ func TestCommandsAfterLeaving(t *testing.T) {
 		t.Fatal("the withdrawal is gone")
 	}
 	a.start(t)
-	defer a.stop(t)
-	waitFor(t, 10*time.Second, func() bool {
-		own, _ := mustStatus(t, a.dir)["own"].([]any)
-		return len(own) == 1
-	})
+	waitFor(t, 10*time.Second, hasOwnRecord)
 }
 
 // A node without an address asks nobody to find it: its node record has listed false (MSH-008), and status names no
