@@ -79,7 +79,10 @@ func (c *Choices) sources(r omittedRecord, now time.Time, names map[ListName]boo
 	if c == nil {
 		return Decision{}
 	}
-	keys := r.subjects(c)
+	return c.resolve(r.subjects(c), now, names)
+}
+
+func (c *Choices) resolve(keys []RefusalSubject, now time.Time, names map[ListName]bool) Decision {
 	if d, ok := c.explicit(keys, now); ok {
 		return d
 	}

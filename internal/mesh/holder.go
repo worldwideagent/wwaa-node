@@ -186,9 +186,10 @@ type Holder struct {
 	items        map[string]*item
 	marks        map[string]*Mark
 	nonces       map[string]time.Time
-	nonceOrder   []nonceEntry   // min-heap by expiry for O(log n) pruning
-	issuerNonces map[string]int // active nonces per issuer
-	nonceHigh    time.Time      // highest expiry seen while loading
+	reportTimes  map[string]time.Time // receipt time of a signed question when reports are enabled
+	nonceOrder   []nonceEntry         // min-heap by expiry for O(log n) pruning
+	issuerNonces map[string]int       // active nonces per issuer
+	nonceHigh    time.Time            // highest expiry seen while loading
 	parties      map[string]*party
 	index        *keyIndex
 	arrivals     map[string]*arrivals

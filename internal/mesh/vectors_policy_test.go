@@ -23,6 +23,7 @@ func TestVectorsPolicy(t *testing.T) {
 		{"refusal-lists", policyFile},
 		{"refusals", policySteps},
 		{"followed-lists", policySteps},
+		{"reports", policySteps},
 	} {
 		t.Run(g.name, func(t *testing.T) {
 			if _, err := os.Stat(filepath.Join("..", "..", "spec", "vectors", "mesh", g.name+".json")); os.IsNotExist(err) {
@@ -48,7 +49,19 @@ func policyFile(t *testing.T, _ *holdFile, c obj) any {
 }
 
 func policySteps(t *testing.T, _ *holdFile, c obj) any {
+	if class, ok := c["class"].(string); ok {
+		replies := map[string]string{}
+		for node, code := range c["answers"].(obj) {
+			replies[node], _ = code.(string)
+		}
+		return obj{"sends_to": ReportDestinations(class, texts(c["returned"]), replies)}
+	}
 	h := openWide(t)
+	var inbox *Reports
+	if room, ok := c["room"].(int64); ok {
+		inbox = NewReports(h, texts(c["acts_on"]))
+		inbox.room = int(room) // small simulations
+	}
 	operator := Choices{Local: map[RefusalSubject]Decision{}, Files: map[string][]string{}}
 	signers, only := c["signers"].([]any)
 	for _, id := range signers {
@@ -71,6 +84,39 @@ func policySteps(t *testing.T, _ *holdFile, c obj) any {
 		h.Expire(now)
 		var got any
 		switch step["do"] {
+		case "reported":
+			m := step["report"].(obj)
+			reply, err := inbox.Receive(m, step["group"].(string), now)
+			if err != nil {
+				got = accepted(err)
+				break
+			}
+			if err := CheckReportReply(m["report_id"].(string), reply); err != nil {
+				t.Fatal(err)
+			}
+			delete(reply, "report_id")
+			got = reply
+		case "reported-many":
+			counts := map[string]int{}
+			for j := range step["count"].(int64) {
+				m := maps.Clone(step["report"].(obj))
+				m["report_id"] = fmt.Sprintf("batch-%d-%020d", i, j)
+				reply, err := inbox.Receive(m, step["group"].(string), now)
+				if err != nil {
+					counts[wwap.CodeOf(err)]++
+				} else {
+					counts[reply["state"].(string)]++
+				}
+			}
+			got = counts
+		case "operator-decides":
+			var note *string
+			if text, ok := step["text"].(string); ok {
+				note = &text
+			}
+			reason, _ := step["reason"].(string)
+			d := Decision{Refuse: step["refuse"] == true, Reason: reason}
+			got = accepted(inbox.Decide(refusalSubject(step["about"].(obj)), d, note, now))
 		case "new-revision":
 			var lines [][]byte
 			for _, v := range step["entries"].([]any) {
@@ -87,7 +133,8 @@ func policySteps(t *testing.T, _ *holdFile, c obj) any {
 			}
 			impact, err := h.ReviewList(step["listing"].(obj), bytes.Join(lines, nil), classes, step["agreed"] == true, now)
 			if err != nil {
-				t.Fatal(err)
+				got = accepted(err)
+				break
 			}
 			got = obj{"would_refuse": impact.WouldRefuse, "asks_the_operator": impact.Ask}
 		case "leave-list":
