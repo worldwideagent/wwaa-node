@@ -85,7 +85,13 @@ func (w *wanted) wants(it *item) bool {
 // wanted. asker is the identity that signed the question, or "". near and covers
 // come from the contacts.
 func (h *Holder) Find(q *wwap.Record, asker string, near []Peer, covers bool, now time.Time) (found map[string]any, with []map[string]any, evidence map[string]any, err error) {
-	return h.find(q, asker, near, covers, now, true)
+	found, with, evidence, err = h.find(q, asker, near, covers, now, true)
+	// A future issued_at can extend the replay window, never the 300
+	// seconds from receipt allowed for an objection (MSH-068).
+	if err == nil && asker != "" && h.reportTimes != nil {
+		h.reportTimes[asker+"\x00"+q.Str("nonce")] = now
+	}
+	return
 }
 
 // FindAgain runs a question that Find already checked and recorded, after a wait (MSH-018).
@@ -195,6 +201,7 @@ func (h *Holder) evictOldestNonce() {
 		e := h.popNonce()
 		if cur, ok := h.nonces[e.key]; ok && cur.Equal(e.until) {
 			delete(h.nonces, e.key)
+			delete(h.reportTimes, e.key)
 			iss := nonceIssuer(e.key)
 			if h.issuerNonces[iss]--; h.issuerNonces[iss] <= 0 {
 				delete(h.issuerNonces, iss)
@@ -215,6 +222,7 @@ func (h *Holder) pruneNonces(cutoff time.Time, limit int) {
 		e := h.popNonce()
 		if cur, ok := h.nonces[e.key]; ok && cur.Equal(e.until) {
 			delete(h.nonces, e.key)
+			delete(h.reportTimes, e.key)
 			iss := nonceIssuer(e.key)
 			if h.issuerNonces[iss]--; h.issuerNonces[iss] <= 0 {
 				delete(h.issuerNonces, iss)
