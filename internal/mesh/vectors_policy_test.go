@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/worldwideagent/wwaa-node/internal/wwap"
 )
@@ -16,6 +17,7 @@ func TestVectorsPolicy(t *testing.T) {
 		run  func(*testing.T, *holdFile, obj) any
 	}{
 		{"refusal-lists", policyFile},
+		{"refusals", policySteps},
 	} {
 		t.Run(g.name, func(t *testing.T) {
 			if _, err := os.Stat(filepath.Join("..", "..", "spec", "vectors", "mesh", g.name+".json")); os.IsNotExist(err) {
@@ -38,4 +40,85 @@ func policyFile(t *testing.T, _ *holdFile, c obj) any {
 		return obj{"error": wwap.CodeOf(err)}
 	}
 	return obj{"entries": len(entries)}
+}
+
+func policySteps(t *testing.T, _ *holdFile, c obj) any {
+	h := openWide(t)
+	operator := Choices{Local: map[RefusalSubject]Decision{}, Files: map[string][]string{}}
+	signers, only := c["signers"].([]any)
+	for _, id := range signers {
+		know(t, h, id.(string), 0)
+	}
+	apply := func(now time.Time) any {
+		if err := h.ApplyChoices(operator, now); err != nil {
+			t.Fatal(err)
+		}
+		return obj{"accepted": true}
+	}
+	result := func(r Result) obj { m := r.JSON(); delete(m, "name"); return m }
+	apply(testStart)
+	for i, x := range c["steps"].([]any) {
+		step := x.(obj)
+		now := testStart
+		if step["at"] != nil {
+			now = instantOf(t, step["at"])
+		}
+		h.Expire(now)
+		var got any
+		switch step["do"] {
+		case "offered":
+			r := signedBy(step["record"].(obj), step["by"])
+			if id := signerIn(r); !only && id != "" && !h.knows(id) {
+				know(t, h, id, 0)
+			}
+			got = result(h.Offer(Put{Records: []obj{r}, Evidence: newEvidence()}, "192.0.0.0/16", now)[0])
+		case "asked":
+			q, err := wwap.CheckRecord(step["question"], "wwap.find")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if audience := q.Str("audience"); audience != "" {
+				h.self = audience
+			}
+			found, with, _, err := h.Find(q, q.Str("issuer"), nil, true, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			m := obj{"items": namesOf(found), "with": len(with), "more": found["more"], "covers": found["covers"]}
+			if ext, ok := found["extensions"].(obj); ok {
+				m[wwap.ExtLeftOut] = ext[wwap.ExtLeftOut]
+			}
+			got = m
+		case "refuse", "keep-by-choice", "refusal-ends":
+			key := refusalSubject(step["about"].(obj))
+			if step["do"] == "refusal-ends" {
+				delete(operator.Local, key)
+			} else {
+				reason, _ := step["reason"].(string)
+				d := Decision{Refuse: step["do"] == "refuse", Reason: reason}
+				if step["until"] != nil {
+					d.Until = instantOf(t, step["until"])
+				}
+				operator.Local[key] = d
+			}
+			got = apply(now)
+		case "agrees-to-keep":
+			for _, part := range step["pieces"].([]any) {
+				k := part.(string)
+				operator.Files[k] = append(operator.Files[k], step["file"].(string))
+			}
+			got = apply(now)
+		case "offered-object":
+			// This group supplies the names of checked pieces, with no bytes.
+			got = result(h.keepCheckedObject(step["name"].(string), []byte{0}, "192.0.0.0/16", now))
+		case "get-object":
+			_, err := h.GetAt(step["name"].(string), now)
+			got = accepted(err)
+		default:
+			t.Fatalf("unrecognized step %v", step["do"])
+		}
+		t.Logf("step %d %s", i, step["do"])
+		holdCompare(t, step["expect"], got)
+	}
+	return nil
 }

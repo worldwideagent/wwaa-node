@@ -284,6 +284,15 @@ func (b *batch) offer(m map[string]any) Result {
 	if err := CheckPeriod(r, now); err != nil {
 		return refusal(name, err, "")
 	}
+	if h.choices != nil {
+		it := h.newItem(r, raw, b.group, now)
+		if h.choices.decision(description(it), now).Refuse {
+			if err := b.verifyRefused(r, it); err != nil {
+				return refusal(name, err, "")
+			}
+			return refusal(name, wwap.Refuse(wwap.NotWanted, "record refused"), "")
+		}
+	}
 	have := h.items[name]
 	if have != nil {
 		h.offeredAgain(have, now)
@@ -824,6 +833,13 @@ func (h *Holder) offerObject(b []byte, group string, now time.Time) Result {
 	name := wwap.RawDigest(b)
 	if err := CheckName(name, b); err != nil {
 		return refusal(name, err, "")
+	}
+	return h.keepCheckedObject(name, b, group, now)
+}
+
+func (h *Holder) keepCheckedObject(name string, b []byte, group string, now time.Time) Result {
+	if !h.choices.WantsObject(name, now) {
+		return refusal(name, wwap.Refuse(wwap.NotWanted, "object not requested"), "")
 	}
 	if it := h.items[name]; it != nil {
 		h.offeredAgain(it, now)
