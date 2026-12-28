@@ -644,11 +644,29 @@ func (n *Node) actNearLong(ctx context.Context) {
 	c, about, ok := n.table.AskOne(now)
 	own, former := n.table.Own(), mesh.TriesFormer(len(n.table.Former()), n.formerAt, now)
 	mine := false
+	var waiting *copyFrom
+	var after string
 	if ok && about != nil && !n.covers.Full {
 		_, mine = mesh.CopyFrom(*own, c.Region)
+		if s := n.copies[c.ID]; mine && n.cfg.Final && s.waiting(*about, now) {
+			waiting, after = s, s.After[0]
+		}
 	}
 	n.mu.Unlock()
 	switch {
+	case after != "":
+		// A change can make the ordinary copy due. A question alone cannot
+		// advance its position or postpone it (MSH-036).
+		q := question{region: about, types: ordinaryOrder[0], after: after, limit: 1}
+		a, err := n.ask(as(ctx, "near", "timer"), c.Peer(), q)
+		if err == nil && a.Found.Str("next") != after {
+			n.mu.Lock()
+			if s := n.copies[c.ID]; s == waiting && s.After[0] == after {
+				s.Waits = mesh.Waits{}
+				n.changed.Store(true)
+			}
+			n.mu.Unlock()
+		}
 	case mine:
 		n.actCopy(ctx, c.ID)
 	case ok:
@@ -704,6 +722,12 @@ func (n *Node) nextCopyLong(now time.Time) (*mesh.Contact, bool) {
 		return notice, true
 	}
 	return best, false
+}
+
+// waiting is true only if both the ordinary copy and notices have a wait.
+func (s *copyFrom) waiting(region mesh.Region, now time.Time) bool {
+	return s != nil && s.Filtered && s.Whole && s.Region == region.String() &&
+		!s.Waits.Due(now) && s.Notices != nil && !s.Notices.Waits.Due(now)
 }
 
 func (p *copyProgress) due(now time.Time) (time.Time, bool) {
