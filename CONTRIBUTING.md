@@ -122,8 +122,7 @@ Sign off every commit with `git commit -s`. This adds a `Signed-off-by` line sta
 
 `TestCoreHTTPS` exercises the Core library on IPv4 loopback. It uses two
 fresh identities, real SLH-DSA signatures, the test certificate from Go's
-`httptest`, and 40 units of `test:credit` at exponent 2. It runs both ends
-in Go by default. This test adds no routes to the mesh node.
+`httptest`, and a free and a paid exchange. It runs both ends in Go by default. This test adds no routes to the mesh node.
 
 ```sh
 go test -race -count=1 -run '^TestCoreHTTPS$' ./internal/wwap
@@ -146,14 +145,19 @@ only for this test. Keep hostname and signature verification on.
 
 Use service `echo`, a UTF-8 string with media type
 `text/plain; charset=utf-8`, use `read`, and rail `test-credit` with the
-provider keeping the record. Return the exact input bytes. The Go caller
+provider keeping the record. The default price is 40 units of
+`test:credit` with exponent 2. Set `WWAA_CORE_RAIL=none` for a free
+exchange with the same asset, zero amount, no payees and no receipt.
+The ordinary Go test runs both cases. Return the exact input bytes. The Go caller
 checks the signed manifest, quote, outcome and lookup papers. It repeats
 the lookup nonce, repeats the acceptance, tries a different key on the
 same quote and closes the completed operation. The Go provider reopens its
-journal in the same process after committing the answer and receipt.
+journal in the same process after committing the answer and any receipt.
 
 Compare the final JSON object with the other implementation's records.
 `quote`, `acceptance`, `answer` and `receipt` are record digests.
+For this free example `receipt` is an empty string in the local report.
+The wire reply uses JSON null for the missing receipt.
 `content` is the digest of the raw answer bytes. Require a successful test
 exit as well. The last line on a normal run is Go's `PASS`. These control
 messages are local to the test. All protocol records travel over HTTPS.
