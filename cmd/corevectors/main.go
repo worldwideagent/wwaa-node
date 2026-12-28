@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"math/big"
+	"regexp"
 	"time"
 
 	w "github.com/worldwideagent/wwaa-node/internal/wwap"
@@ -27,6 +28,9 @@ func must[T any](v T, err error) T {
 func at(v any) time.Time { return must(w.ParseInstant(v.(string))) }
 
 func s(v any) string { x, _ := v.(string); return x }
+
+// Exercise amounts and identity sequences use the same WIR-006 encoding.
+var counterPattern = regexp.MustCompile(`^(0|[1-9][0-9]{0,37})$`)
 
 func bi(v any) *big.Int {
 	n, ok := new(big.Int).SetString(s(v), 10)
@@ -110,6 +114,7 @@ func unhex(v any) []byte { return must(hex.DecodeString(v.(string))) }
 var groups = map[string]func(env, M) any{
 	"core/agreements": agreements,
 	"core/balances":   balances,
+	"core/memories":   memories,
 	"core/reaches":    reaches,
 	"core/digests": func(_ env, c M) any {
 		switch {
