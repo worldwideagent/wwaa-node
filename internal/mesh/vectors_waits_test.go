@@ -76,7 +76,16 @@ func netRunBrought(t *testing.T, c netCase) any {
 	var brought []string
 	c.read(t, "brought", &brought)
 	var w Waits
-	return netObject{"waits": netWaitsRun(&w, len(brought), func(i int, now time.Time) { w.Copied(brought[i] == "new", brought[i] == "more", now) })}
+	return netObject{"waits": netWaitsRun(&w, len(brought), func(i int, now time.Time) {
+		switch brought[i] {
+		case "interrupted":
+			// The contact retry is separate. No copy completed (MSH-028, MSH-036).
+		case "new", "nothing", "more":
+			w.Copied(brought[i] == "new", brought[i] == "more", now)
+		default:
+			t.Fatalf("unknown copy result %q", brought[i])
+		}
+	})}
 }
 
 func netRunChecks(t *testing.T, c netCase) any {

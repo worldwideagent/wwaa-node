@@ -628,14 +628,16 @@ func text(s *string) any {
 }
 
 // get asks a node for the bytes of one object and checks them against the name.
-func (n *Node) get(ctx context.Context, p mesh.Peer, name string) ([]byte, error) {
+func (n *Node) get(ctx context.Context, p mesh.Peer, name string) (data []byte, result error) {
 	algorithm, hex, ok := strings.Cut(name, ":")
 	if !ok {
 		return nil, errNoAddress
 	}
-	if n.waits(p.ID) {
+	if !n.mayAsk(p.ID) {
 		return nil, errWaiting
 	}
+	defer func() { n.asking(p.ID, result) }()
+	last := errNoAddress
 	for _, a := range p.At {
 		free := false
 		if n.table.Now {
@@ -667,7 +669,7 @@ func (n *Node) get(ctx context.Context, p mesh.Peer, name string) ([]byte, error
 			var v any
 			foreign(n, "get/error", group(a, r.ip), r.body, false, func() { v, _ = wwap.ParseStrict(r.body) })
 			o, _ := v.(obj)
-			if err := refused(o); isRefusal(err) {
+			if err = refused(o); isRefusal(err) {
 				if n.table.Now {
 					if busy, ok := isBusy(err); ok {
 						n.busyAttempt(att, retrySeconds(busy))
@@ -677,11 +679,17 @@ func (n *Node) get(ctx context.Context, p mesh.Peer, name string) ([]byte, error
 				} else {
 					n.tried(att)
 				}
-				n.busyFor(p.ID, err)
 				return nil, err
 			}
 		}
 		n.tried(att)
+		last = err
+		if errors.Is(err, errLimit) || ctx.Err() != nil {
+			break
+		}
 	}
-	return nil, wwap.Refuse(wwap.NotHeld, "nobody gave it")
+	if last != errNoAddress && !errors.Is(last, errLimit) && ctx.Err() == nil {
+		n.down(p.ID)
+	}
+	return nil, last
 }

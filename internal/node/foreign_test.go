@@ -527,12 +527,13 @@ func TestForeignPanicPlaces(t *testing.T) {
 		n.client.mu.Lock()
 		n.client.pool[base+" "] = &pooled{used: time.Now(), c: &http.Client{Transport: rt}}
 		n.client.mu.Unlock()
-		return mesh.Peer{ID: other.self.ID, At: []mesh.Address{{Binding: "https", Address: base}}}
+		// The unreadable GET starts a contact wait. Give each test its own peer.
+		return mesh.Peer{ID: wwap.RawDigest([]byte(base)), At: []mesh.Address{{Binding: "https", Address: base}}}
 	}
 	ctx := as(context.Background(), "test", "test")
 
 	run("get/error", func(t *testing.T) { _, _ = n.get(ctx, peerAt("https://127.0.0.1:8443"), "bad:00") })
-	run("fetch/parse", func(t *testing.T) { _ = n.fetch(ctx, peerAt("https://127.0.0.2:8443"), newerListing.Digest()) })
+	run("fetch/parse", func(t *testing.T) { n.fetch(ctx, peerAt("https://127.0.0.2:8443"), newerListing.Digest()) })
 	run("answer/parse", func(t *testing.T) {
 		peerAt("https://127.0.0.3:8443")
 		if _, _, err := n.client.call(ctx, "https://127.0.0.3:8443", "/wwap/v1/mesh/find", nil, obj{"a": int64(1)}, 0); wwap.CodeOf(err) != wwap.Malformed {

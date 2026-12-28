@@ -1,12 +1,120 @@
 package node
 
 import (
+	"net/http"
 	"net/netip"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/worldwideagent/wwaa-node/internal/mesh"
 )
+
+func overlappingPeers(t *testing.T) (*still, *still) {
+	t.Helper()
+	peer := func(id int) *still {
+		cfg := config(t, id)
+		cfg.Final, cfg.Speed = true, 1
+		return quietly(t, cfg).goes()
+	}
+	a, b := peer(1), peer(2)
+	a.meets(t, b)
+	a.table.Get(b.self.ID).Region = b.table.Own() // The two regions overlap.
+	b.forget()
+	return a, b
+}
+
+func TestBusyCopyWaitsOnlyForTheContact(t *testing.T) {
+	a, b := overlappingPeers(t)
+	b.mu.Lock()
+	b.say = func(w http.ResponseWriter, _ *http.Request) bool {
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(`{"type":"about:blank","title":"busy","status":429,"code":"BUSY","retry_after_seconds":100}`))
+		return true
+	}
+	b.mu.Unlock()
+
+	ctx, _ := limitedTo(262144)
+	a.actCopy(ctx, "")
+	if len(b.bodies("find")) != 1 {
+		t.Fatal("expected a single copy question")
+	}
+	a.Node.mu.Lock()
+	defer a.Node.mu.Unlock()
+	now := a.clock.Now()
+	state := a.copies[b.self.ID]
+	if state == nil || state.Step != 0 || !state.Waits.Due(now) {
+		t.Fatal("a busy reply advanced the copy or started its hourly wait")
+	}
+	if c, _ := a.nextCopyLong(now.Add(50 * time.Second)); c != nil {
+		t.Fatal("retried before the contact permitted it")
+	}
+	if c, notices := a.nextCopyLong(now.Add(101 * time.Second)); c == nil || c.ID != b.self.ID || notices {
+		t.Fatal("ordinary copy was not due after the contact wait")
+	}
+}
+
+func TestCopyRetriesAnInterruptedObject(t *testing.T) {
+	for _, mode := range []string{"busy", "no reply", "not held"} {
+		t.Run(mode, func(t *testing.T) {
+			a, b := overlappingPeers(t)
+			name := b.record("wwap.node").rec.Digest()
+			path := "objects/" + strings.Replace(name, ":", "/", 1)
+			item := listedItem{Name: name, Size: 1024}
+			// The last answer listed one record that did not fit.
+			state := &copyFrom{Filtered: true, Region: b.table.Own().String()}
+			state.Step, state.Missing = len(ordinaryOrder), []listedItem{item}
+			a.copies[b.self.ID] = state
+			b.mu.Lock()
+			b.say = func(w http.ResponseWriter, r *http.Request) bool {
+				if r.Method != http.MethodGet {
+					return false
+				}
+				switch mode {
+				case "busy":
+					w.WriteHeader(http.StatusTooManyRequests)
+					_, _ = w.Write([]byte(`{"type":"about:blank","title":"busy","status":429,"code":"BUSY","retry_after_seconds":100}`))
+				case "no reply":
+					panic(http.ErrAbortHandler)
+				case "not held":
+					w.WriteHeader(http.StatusNotFound)
+					_, _ = w.Write([]byte(`{"type":"about:blank","title":"gone","status":404,"code":"NOT_HELD"}`))
+				}
+				return true
+			}
+			b.mu.Unlock()
+			copyOnce := func() {
+				ctx, _ := limitedTo(262144)
+				a.actCopy(ctx, b.self.ID)
+			}
+			copyOnce()
+			if len(b.bodies(path)) == 0 {
+				t.Fatal("expected an object request")
+			}
+			if mode == "not held" {
+				if len(state.Missing) != 0 {
+					t.Fatal("retried a definite answer")
+				}
+				return
+			}
+			if len(state.Missing) != 1 || state.Missing[0] != item || !state.Waits.Due(a.clock.Now()) {
+				t.Fatal("forgot the name or postponed the interrupted copy")
+			}
+			b.mu.Lock()
+			b.say = nil
+			b.mu.Unlock()
+			b.forget()
+			// A connection from the contact ends the retry delay (MSH-028).
+			if _, code := post(t, b, a, "find", obj{"record": must(b.findRecord(question{limit: 1})).Obj, "evidence": emptyEvidence()}); code != "" {
+				t.Fatal(code)
+			}
+			copyOnce()
+			if len(b.bodies(path)) != 1 || len(state.Missing) != 0 || state.Waits.Due(a.clock.Now()) {
+				t.Fatal("did not finish the pending object before starting the wait")
+			}
+		})
+	}
+}
 
 func syntheticLiveContact(n *Node, id string) {
 	a := mesh.Address{Binding: "https", Address: "https://192.0.2.1:7000"}
