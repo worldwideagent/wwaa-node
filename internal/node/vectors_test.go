@@ -197,7 +197,9 @@ func caseCopyFrom(t *testing.T, c nodeCase) any {
 			continue
 		}
 		turn := (i - after - 1 + len(list)) % len(list)
-		n.copies[x.ID] = &copyFrom{Region: part.String(), Last: now.Add(time.Duration(turn-len(list)) * time.Minute), Waits: mesh.Waits{Next: now.Add(time.Duration(x.Wait) * time.Second)}}
+		// These inputs give a single wait for the contact, applicable to both kinds.
+		progress := copyProgress{Last: now.Add(time.Duration(turn-len(list)) * time.Minute), Waits: mesh.Waits{Next: now.Add(time.Duration(x.Wait) * time.Second)}}
+		n.copies[x.ID] = &copyFrom{Region: part.String(), copyProgress: progress, Notices: &progress}
 	}
 	n.heldBack = n.covers.Held
 	best := n.nextCopy(now)

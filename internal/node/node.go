@@ -96,6 +96,7 @@ type Node struct {
 	hands        map[string]*hand     // entries by hand, by address
 	readBack     map[string]time.Time // covering node: when it last returned our record
 	copies       map[string]*copyFrom
+	sinceNotices int // copying turns since the last question for notices (MSH-037)
 	records      []*own
 	slotAt       map[string]time.Time // with -final: when a slot last started an action at once (MSH-035)
 	regions      mesh.Neighbours      // with -waits long: in place of checks
@@ -171,10 +172,11 @@ type stateFile struct {
 	Choosing bool                 `json:"choosing,omitempty"` // the node is new and has not chosen its region yet
 
 	// With -waits long. The known copies, the refusals and all waits stay when the node ends (MSH-036).
-	Findable map[string]foundable `json:"findable,omitempty"`
-	Copies   map[string]*copyFrom `json:"copies,omitempty"`
-	Regions  mesh.Neighbours      `json:"regions,omitzero"`
-	FormerAt time.Time            `json:"former_at,omitzero"`
+	Findable     map[string]foundable `json:"findable,omitempty"`
+	Copies       map[string]*copyFrom `json:"copies,omitempty"`
+	SinceNotices int                  `json:"since_notices,omitempty"`
+	Regions      mesh.Neighbours      `json:"regions,omitzero"`
+	FormerAt     time.Time            `json:"former_at,omitzero"`
 
 	// Digests of accepted records of others kept in the publication schedule (MSH-035).
 	Foreign []string `json:"foreign,omitempty"`
@@ -337,6 +339,7 @@ func (n *Node) load(f stateFile, hasState bool, now time.Time) error {
 		if n.rules.long {
 			n.regions, n.formerAt, n.findable = f.Regions, f.FormerAt, f.Findable
 			maps.Copy(n.copies, f.Copies)
+			n.sinceNotices = f.SinceNotices
 		}
 		maps.Copy(n.hosts, f.Hosts)
 		maps.Copy(n.gone, f.Gone)
@@ -391,6 +394,7 @@ func (n *Node) save() error {
 			Foreign: n.foreignNamesLocked()}
 		if n.rules.long {
 			f.Findable, f.Copies, f.Regions, f.FormerAt = n.findableNow(), n.copies, n.regions, n.formerAt
+			f.SinceNotices = n.sinceNotices
 		}
 		b, err = json.Marshal(f)
 	}) {

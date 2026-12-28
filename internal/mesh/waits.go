@@ -69,6 +69,12 @@ func (w *Waits) Copied(brought, more bool, now time.Time) {
 	}
 }
 
+// AskForNotices gives notices one in ten copying actions while other
+// records wait, or the next action when they are the only work (MSH-037).
+func AskForNotices(since int, others bool) bool {
+	return !others || since >= 9
+}
+
 // Checked sets the wait of a neighbour region after a check: gone is the number of
 // contacts there that did not answer.
 func (w *Waits) Checked(gone, count int, now time.Time) { w.Turn(gone > 0 || count < thinCount, now) }
