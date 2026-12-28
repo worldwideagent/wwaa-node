@@ -168,3 +168,25 @@ func TestNowMSH033(t *testing.T) {
 		}
 	})
 }
+
+func TestRefusalDoesNotEndLookup(t *testing.T) {
+	l := nowLookup(nowStarts(9, "s"), Goal{Slot: true})
+	asked := askAll(l, func(p Peer) {
+		switch p.ID {
+		case "s00":
+			l.Refused(p.ID)
+			l.Refused(p.ID) // a late reply to the same question cannot count again
+		case "s08":
+			l.MarkLeftOut(p.ID)
+			l.Answer(p.ID, true, p.Region, nil, 4, 0)
+		default:
+			l.Silent(p.ID)
+		}
+	})
+	if len(asked) != 9 || l.Best() != 4 || l.Others() != 1 || l.LeaveOut() != 2 {
+		t.Fatalf("asked %v, best %d, others %d, left out %d", asked, l.Best(), l.Others(), l.LeaveOut())
+	}
+	if nodes := l.Answerers(); !slices.Equal(nodes, []string{"s08"}) {
+		t.Fatalf("publication could use a node without a checked answer: %v", nodes)
+	}
+}

@@ -131,16 +131,16 @@ func (n *Node) noteHolder(status string) {
 // that the lookup gave up without asking. It is 0 when the lookup was complete, had asked 64 nodes, or was stopped
 // by the one who wanted the result.
 func (n *Node) lookedUp(p purpose, target mesh.Region, l *mesh.Lookup, end string, found bool, silent int, waiting map[string]bool, took time.Duration) {
-	nodes, groups, asked, any := l.Result()
+	nodes, groups, asked, _ := l.Result()
 	words, left := "", 0
 	if !found {
-		words = notFound(nodes, groups, any)
+		words = notFound(l)
 	}
 	if end == mesh.EndNobody {
 		left = len(waiting)
 	}
 	n.log("lookup", obj{"key": target.First(64).String(), "why": p.why, "by": p.by, "asked": asked, "silent": silent, "left": left, "groups": groups,
-		"nodes": nodes, "found": found, "end": end, "ms": took.Milliseconds(), "words": words})
+		"nodes": nodes, "leave_out": l.LeaveOut(), "found": found, "end": end, "ms": took.Milliseconds(), "words": words})
 }
 
 // signedRecord writes one own signature. changed is false when the record says the same as the one before.

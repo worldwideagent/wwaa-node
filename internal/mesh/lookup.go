@@ -67,6 +67,7 @@ type Lookup struct {
 	asked      map[string]*question
 	groups     map[string]int // how often an address group was asked
 	answered   []*question
+	refused    int // NOT_WANTED replies have no checked records or routing information
 	best       uint64
 	sinceBest  int
 	foundCount int
@@ -100,8 +101,9 @@ type namedNode struct {
 
 type question struct {
 	namedNode
-	path   *lookupPath
-	covers bool
+	path    *lookupPath
+	covers  bool
+	leftOut bool
 }
 
 // NewLookup starts up to 8 paths, one for each contact in starts. ref are the
@@ -466,6 +468,24 @@ func (l *Lookup) Answer(id string, covers bool, region *Region, near []Peer, bes
 	q.path.answers = append(q.path.answers, answer)
 }
 
+// MarkLeftOut notes left-out/1 on a checked answer before calling Take or
+// Answer. Count nodes, irrespective of how many records they omitted.
+func (l *Lookup) MarkLeftOut(id string) {
+	if q := l.asked[id]; q != nil && q.path.open == q {
+		q.leftOut = true
+	}
+}
+
+// Refused records NOT_WANTED for the report only (MSH-034). It supplies
+// neither an answer for the stopping rule nor a holder for publication.
+func (l *Lookup) Refused(id string) {
+	if q := l.asked[id]; q != nil && q.path.open == q {
+		l.Silent(id)
+		l.finished[id] = true
+		l.refused++
+	}
+}
+
 // Silent records that a node gave no well-formed answer. It counts as asked.
 func (l *Lookup) Silent(id string) {
 	if q := l.asked[id]; q != nil && q.path.open == q {
@@ -560,7 +580,18 @@ func (l *Lookup) Answerers() (ids []string) {
 // A node that stayed silent is not among them.
 func (l *Lookup) Others() int {
 	n, _ := l.covering()
-	return len(l.answered) - n
+	return len(l.answered) - n + l.refused
+}
+
+// LeaveOut counts the nodes that left something out by choice (MSH-034).
+func (l *Lookup) LeaveOut() int {
+	n := l.refused
+	for _, q := range l.answered {
+		if q.leftOut {
+			n++
+		}
+	}
+	return n
 }
 
 // Placing chooses the nodes to which a publisher offers a record after a lookup
