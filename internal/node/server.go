@@ -78,39 +78,50 @@ func newServer(n *Node) *server {
 
 // listen opens an address. One that is open already stays so: a node can move back.
 func (s *server) listen(addr string) error {
+	l, err := s.bind(addr)
+	if err == nil {
+		s.serve(l)
+	}
+	return err
+}
+
+// bind reserves the address and registers it for Close. An existing
+// listener needs no second ServeTLS.
+func (s *server) bind(addr string) (net.Listener, error) {
 	s.mu.Lock()
 	already := s.at[addr] != nil
 	s.mu.Unlock()
 	if already {
-		return nil
+		return nil, nil
 	}
 	l, err := net.Listen("tcp", addr)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	s.n.closeMu.Lock()
+	defer s.n.closeMu.Unlock()
 	if s.n.closing {
-		s.n.closeMu.Unlock()
 		_ = l.Close()
-		return errClosing
+		return nil, errClosing
 	}
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.at[addr] != nil {
-		s.mu.Unlock()
-		s.n.closeMu.Unlock()
 		_ = l.Close()
-		return nil
+		return nil, nil
 	}
 	s.at[addr] = l
-	s.mu.Unlock()
-	s.n.tasks.Add(1)
-	s.n.closeMu.Unlock()
+	return l, nil
+}
+
+func (s *server) serve(l net.Listener) {
+	if l == nil {
+		return
+	}
 	inbound, _, _ := share()
-	go func() {
-		defer s.n.tasks.Done()
+	s.n.startTask(func() {
 		_ = s.http.ServeTLS(&limited{Listener: l, n: &s.n.count, peaks: s.n.peaks, places: make(chan struct{}, inbound), done: s.n.ctx.Done()}, "", "")
-	}()
-	return nil
+	})
 }
 
 // close ends all listeners and connections.

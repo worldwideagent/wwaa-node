@@ -16,6 +16,46 @@ import (
 	"github.com/worldwideagent/wwaa-node/internal/wwap"
 )
 
+// A card can arrive before the node has finished its first signature. The
+// very first Find must let the caller prove the node at the address on it.
+func TestFirstContactWhileSigning(t *testing.T) {
+	a, b := config(t, 1), config(t, 2)
+	a.Speed, b.Speed = 1, 1
+	caller := quietly(t, a).goes()
+	n, log := opened(t, b)
+	peer := mesh.Peer{ID: n.self.ID, At: []mesh.Address{handAddress(b.Listen)}}
+	n.signing.Lock()
+	release := sync.OnceFunc(n.signing.Unlock)
+	end := make(chan error, 1)
+	go func() { end <- n.Run() }()
+	defer func() {
+		release()
+		n.stop()
+		if err := <-end; err != nil {
+			t.Error(err)
+		}
+	}()
+	eventually(t, "node has bound its address", 5*time.Second, func() bool {
+		return len(events(log, "start")) > 0
+	})
+	reply := make(chan error, 1)
+	go func() { reply <- caller.prove(t.Context(), peer, "test") }()
+	select {
+	case err := <-reply:
+		t.Fatalf("answered before the first signature: %v", err)
+	case <-time.After(250 * time.Millisecond):
+	}
+	release()
+	select {
+	case err := <-reply:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no answer after signing")
+	}
+}
+
 // still is a node that answers others and does nothing by itself, so that a test takes one action at a time.
 type still struct {
 	*Node
