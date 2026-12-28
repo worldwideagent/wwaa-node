@@ -140,6 +140,19 @@ func fourNodes(t *testing.T, rules func(*Config)) {
 	}
 	eventually(t, "everybody finds everybody", 25*time.Second, everybody)
 
+	// A search can succeed through a record before the first node has
+	// proved the address. Stopping a peer during that proof can put its
+	// next attempt 600 mesh seconds away (30 seconds at this test speed).
+	record := all[0].rules.record
+	allContacts := func() bool {
+		all[0].mu.Lock()
+		defer all[0].mu.Unlock()
+		return len(all[0].table.Contacts()) == len(all)-1
+	}
+	if record {
+		eventually(t, "the first node proves all other addresses", 20*time.Second, allContacts)
+	}
+
 	time.Sleep(2500 * time.Millisecond) // a change of the contacts is stored within a second
 	for _, r := range all {
 		r.mu.Lock()
@@ -161,13 +174,8 @@ func fourNodes(t *testing.T, rules func(*Config)) {
 	t.Logf("found again %v after the restart", time.Since(begin).Round(time.Millisecond))
 	eventually(t, "the others find the restarted node", 15*time.Second, func() bool { return finds(all[3], "n002").Reached })
 
-	record := all[0].rules.record
 	if record {
-		eventually(t, "the first node gets all others as contacts", 20*time.Second, func() bool {
-			all[0].mu.Lock()
-			defer all[0].mu.Unlock()
-			return len(all[0].table.Contacts()) == 3
-		})
+		eventually(t, "the first node knows all others after restart", 20*time.Second, allContacts)
 	}
 	b, err := json.Marshal(all[0].status())
 	if !record { // finding: by the letter of the text the first node never gets a contact
