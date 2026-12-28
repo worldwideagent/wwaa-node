@@ -357,7 +357,23 @@ func (t *Table) remove(c *Contact) {
 // lose makes a contact a former contact (MSH-029).
 func (t *Table) lose(c *Contact) {
 	t.remove(c)
-	t.former.add(c)
+	t.rememberFormer(c)
+}
+
+// rememberFormer keeps the most recent half and the longest-known of
+// the earlier departures (MSH-029). Leave the list in departure order.
+func (t *Table) rememberFormer(c *Contact) {
+	m := t.former
+	if t.Now && len(m.list) == formerPlaces && m.get(c.ID) == nil {
+		// The new departure takes one recent place. Include the contact
+		// just leaving that half. MinFunc takes the first on equal times.
+		earlier := m.list[:formerPlaces/2+1]
+		shortest := slices.MinFunc(earlier, func(a, b *Contact) int {
+			return cmp.Compare(a.Answered.Sub(a.Known), b.Answered.Sub(b.Known))
+		})
+		m.remove(shortest.ID)
+	}
+	m.add(c)
 }
 
 // memory is a list of nodes with a limit. The oldest entry makes room.
@@ -405,7 +421,7 @@ func (t *Table) SetRegion(own *Region) {
 			delete(t.groups, c.Group)
 		}
 		if !placed {
-			t.former.add(c)
+			t.rememberFormer(c)
 		}
 	}
 }
@@ -823,7 +839,7 @@ func (t *Table) settle(c, old *Contact) bool {
 	}
 	switch {
 	case held != nil:
-		t.former.add(c)
+		t.rememberFormer(c)
 	case old != nil && t.former.get(c.ID) == old:
 		*old = *c
 	default:
