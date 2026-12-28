@@ -101,3 +101,21 @@ func (a *arrivals) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	a.next.ServeHTTP(w, r)
 }
+
+// An interrupted offer resumes once. If the peer returned the record
+// in the meantime, it counts as a holder instead of getting it again.
+func TestResumeFirstOffer(t *testing.T) {
+	for _, held := range []bool{false, true} {
+		r := &round{next: &mesh.Peer{ID: "peer"}, placing: (&mesh.Lookup{}).Placing(), holders: map[string]string{}}
+		if held {
+			r.holders["peer"] = "a"
+		}
+		p := r.nextOffer()
+		if held && p != nil || !held && (p == nil || p.ID != "peer") {
+			t.Fatalf("held %t, next peer %v", held, p)
+		}
+		if p := r.nextOffer(); p != nil {
+			t.Fatalf("another offer to %s", p.ID)
+		}
+	}
+}
