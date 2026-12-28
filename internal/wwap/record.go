@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // Limits of WIR-047.
@@ -54,6 +55,7 @@ const (
 	ExtRecordsLost     = "records-lost/1"
 	ExtFilter          = "filter/1"
 	ExtPlacement       = "placement/1"
+	ExtOutsideCarriers = "outside-carriers/1"
 )
 
 type extRule struct {
@@ -78,6 +80,31 @@ var extRules = map[string]extRule{
 	ExtCharge:      {[]string{"wwap.answer"}, true, checkByDef(ExtCharge)},
 	ExtFilter:      {[]string{"wwap.find"}, true, CheckFilter},
 	ExtPlacement:   {[]string{"wwap.found", "wwap.answer"}, true, checkPlacement},
+
+	ExtOutsideCarriers: {[]string{"wwap.node"}, false, checkOutsideCarriersExt},
+}
+
+func checkOutsideCarriersExt(v any) error {
+	a, ok := v.([]any)
+	if !ok || len(a) < 1 || len(a) > 4 {
+		return fail(Malformed, "%s must be a list of 1 to 4 carrier objects", ExtOutsideCarriers)
+	}
+	prev := ""
+	for i, x := range a {
+		m, ok := x.(map[string]any)
+		c, ok1 := m["carrier"].(string)
+		k, ok2 := m["key"].(string)
+		if !ok || !ok1 || !ok2 || len(m) != 2 || !isName(c) || k == "" || utf8.RuneCountInString(k) > 256 || i > 0 && c <= prev {
+			return fail(Malformed, "%s has an invalid or unsorted entry", ExtOutsideCarriers)
+		}
+		if c == "bep44" {
+			if raw, err := B64Decode(k); len(k) != 43 || err != nil || len(raw) != 32 {
+				return fail(Malformed, "%s bep44 key is not a 32-byte base64url key", ExtOutsideCarriers)
+			}
+		}
+		prev = c
+	}
+	return nil
 }
 
 func checkInstantExt(v any) error {

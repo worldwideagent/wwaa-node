@@ -104,6 +104,7 @@ func (n *Node) runBody() error {
 	if err := n.signRecords(); err != nil {
 		n.fail("SIGN", err)
 	}
+	n.startCarrier()
 	n.startTask(n.watch)
 	if n.cfg.Real {
 		n.startTask(func() { n.watchNetwork(machineAddresses, networkEvery) })

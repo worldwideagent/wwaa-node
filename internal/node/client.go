@@ -314,7 +314,18 @@ func (c *Client) address() netip.Addr {
 // http returns a client for one address and one set of pins. Connections are
 // never shared between different pins, so a pin is checked before anything is sent.
 func (c *Client) http(base string, pins []string) *http.Client {
+	return c.httpTLS(base, pins, false)
+}
+
+func (c *Client) verifiedHTTP(base string) *http.Client {
+	return c.httpTLS(base, nil, true)
+}
+
+func (c *Client) httpTLS(base string, pins []string, verified bool) *http.Client {
 	key := base + " " + strings.Join(pins, " ")
+	if verified {
+		key += " verified"
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if p := c.pool[key]; p != nil {
@@ -338,21 +349,25 @@ func (c *Client) http(base string, pins []string) *http.Client {
 		c.pool[oldest].c.CloseIdleConnections()
 		delete(c.pool, oldest)
 	}
+	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS13}
+	if !verified { // names and issuers say nothing here (MSH-009)
+		tlsConfig.InsecureSkipVerify = true
+		tlsConfig.VerifyConnection = func(s tls.ConnectionState) error {
+			if len(pins) == 0 {
+				return nil
+			}
+			if len(s.PeerCertificates) == 0 {
+				return errPin
+			}
+			if p, err := pinOf(s.PeerCertificates[0].PublicKey); err != nil || !slices.Contains(pins, p) {
+				return errPin
+			}
+			return nil
+		}
+	}
 	t := &http.Transport{DialContext: c.dial, MaxConnsPerHost: 4, MaxIdleConnsPerHost: 1, IdleConnTimeout: idle,
 		TLSHandshakeTimeout: silence, DisableCompression: true, ForceAttemptHTTP2: true, MaxResponseHeaderBytes: 32768,
-		TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS13, InsecureSkipVerify: true, // names and issuers say nothing here (MSH-009)
-			VerifyConnection: func(s tls.ConnectionState) error {
-				if len(pins) == 0 {
-					return nil
-				}
-				if len(s.PeerCertificates) == 0 {
-					return errPin
-				}
-				if p, err := pinOf(s.PeerCertificates[0].PublicKey); err != nil || !slices.Contains(pins, p) {
-					return errPin
-				}
-				return nil
-			}}}
+		TLSClientConfig: tlsConfig}
 	h := &http.Client{Transport: t, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	c.pool[key] = &pooled{h, time.Now()}
 	return h

@@ -64,6 +64,9 @@ func newServer(n *Node) *server {
 	mux.HandleFunc("POST /wwap/v1/mesh/find", s.find)
 	mux.HandleFunc("GET /wwap/v1/mesh/objects/{algorithm}/{hex}", s.get)
 	mux.HandleFunc("POST /wwap/v1/mesh/put", s.put)
+	if n.carrier != nil {
+		mux.Handle("/bep44/", n.carrier.httpService)
+	}
 	s.http = &http.Server{Handler: n.trackHTTP(mux), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 60 * time.Second, WriteTimeout: 120 * time.Second,
 		IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384, ErrorLog: log.New(io.Discard, "", 0),
 		BaseContext: func(net.Listener) context.Context { return n.ctx },
