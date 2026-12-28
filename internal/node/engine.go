@@ -82,7 +82,10 @@ func (n *Node) runBody() error {
 		return nil
 	}
 	defer done()
-	if err := n.server.listen(n.cfg.Listen); err != nil {
+	// Reserve the address before signing it. Let early connections queue
+	// until the first Find can return our own node record.
+	listener, err := n.server.bind(n.cfg.Listen)
+	if err != nil {
 		return fmt.Errorf("the listen address cannot be opened: %w", err)
 	}
 	if n.cfg.Real {
@@ -94,7 +97,6 @@ func (n *Node) runBody() error {
 		}
 	}
 	n.log("start", obj{"id": n.self.ID, "suite": n.cfg.Suite, "mesh": n.cfg.Mesh, "speed": n.cfg.Speed, "checks": labChecks, "switches": n.cfg.switched(), "again": n.again})
-	n.log("listening", obj{"addr": n.cfg.Listen})
 	if n.cfg.Real {
 		if warning := keyReminder(n.cfg.Dir, n.clock.Now()); warning != "" {
 			n.log("warning", obj{"msg": warning})
@@ -122,6 +124,8 @@ func (n *Node) runBody() error {
 	if err := n.signRecords(); err != nil {
 		n.fail("SIGN", err)
 	}
+	n.server.serve(listener)
+	n.log("listening", obj{"addr": n.cfg.Listen})
 	n.startTask(n.watch)
 	if n.cfg.Real {
 		n.startTask(func() { n.watchNetwork(machineAddresses, networkEvery) })
