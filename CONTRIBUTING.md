@@ -133,7 +133,7 @@ go test -c -o /tmp/wwaa-core.test ./internal/wwap
 To replace either end, start that test binary with
 `-test.run=^TestCoreHTTPS$ -test.timeout=180s` under a test driver.
 Use one JSON object per line on standard input and output. An address has
-`url` (an HTTPS origin on 127.0.0.1), `identity` (the provider digest)
+`url` (an HTTPS origin, normally on 127.0.0.1), `identity` (the provider digest)
 and `ca` (one DER certificate in standard base64). Trust that certificate
 only for this test. Keep hostname and signature verification on.
 
@@ -142,6 +142,7 @@ only for this test. Keep hostname and signature verification on.
 | `provider` | Read the address. Buy one echo. Expect a lost first response. Recover with a fresh signed lookup, then close standard input. |
 | `caller` | Send one address. Serve the result on the first acceptance. |
 | `recover` | Send one address. Commit the result, then drop the connection before sending any reply. Send a second address for the same identity after restarting the provider. |
+| `recover-on-segment` | Same as `recover`, with the provider on 192.0.2.1 instead of loopback. Both addresses must name that host. |
 
 Use service `echo`, a UTF-8 string with media type
 `text/plain; charset=utf-8`, use `read`, and rail `test-credit` with the
@@ -156,3 +157,24 @@ Compare the final JSON object with the other implementation's records.
 `content` is the digest of the raw answer bytes. Require a successful test
 exit as well. The last line on a normal run is Go's `PASS`. These control
 messages are local to the test. All protocol records travel over HTTPS.
+
+
+### Repeat the interrupted purchase on two hosts
+
+Use two disposable hosts on the private segment described above, with no
+outside routes. The provider is 192.0.2.1 and the caller is 192.0.2.2.
+Give each host a separate writable store. Run the provider on the first
+host and this test binary on the second.
+
+```sh
+WWAA_CORE_ROLE=recover-on-segment ./core.test -test.run '^TestCoreHTTPS$' -test.timeout=180s
+```
+
+Pass each provider address to the caller through a trusted control channel,
+such as the consoles of two virtual machines. The provider certificate must
+cover 192.0.2.1. After committing the result, let the provider exit before
+sending it. Restart from its store with the same identity, a fresh certificate
+and a different port. Forward the second address. Compare all five digests
+and check the provider's effect log for a single entry. A control channel
+must never forward requests, records, answers or a provider's private key.
+All other roles continue to use loopback.

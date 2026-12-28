@@ -34,7 +34,7 @@ func TestCoreHTTPS(t *testing.T) {
 		_, err := io.Copy(io.Discard, os.Stdin)
 		mustCore(t, err)
 		mustCore(t, json.NewEncoder(os.Stdout).Encode(finish()))
-	case "caller", "recover":
+	case "caller", "recover", "recover-on-segment":
 		in := json.NewDecoder(os.Stdin)
 		address := func() coreAddress {
 			var addr coreAddress
@@ -42,7 +42,7 @@ func TestCoreHTTPS(t *testing.T) {
 			return addr
 		}
 		var reconnect func() coreAddress
-		if role == "recover" {
+		if role != "caller" {
 			reconnect = address
 		}
 		mustCore(t, json.NewEncoder(os.Stdout).Encode(echoCaller(t, address(), reconnect)))
@@ -53,7 +53,7 @@ func TestCoreHTTPS(t *testing.T) {
 			t.Fatalf("different views of the exchange: %+v and %+v", sold, bought)
 		}
 	default:
-		t.Fatal("WWAA_CORE_ROLE must be caller, recover or provider")
+		t.Fatal("WWAA_CORE_ROLE must be caller, recover, recover-on-segment or provider")
 	}
 }
 
@@ -263,10 +263,16 @@ func deliverEcho(p *Provider, op *Operation, input []byte) error {
 }
 
 func peerHTTP(t *testing.T, addr coreAddress) func(string, M, int) []byte {
+	// Only the explicit two-host fixture uses the same isolated subnet
+	// as TestSeparateHosts. A control message cannot choose another host.
+	host := "127.0.0.1"
+	if os.Getenv("WWAA_CORE_ROLE") == "recover-on-segment" {
+		host = "192.0.2.1"
+	}
 	u, err := url.Parse(addr.URL)
 	mustCore(t, err)
-	if u.Scheme != "https" || u.Hostname() != "127.0.0.1" || u.Port() == "" || u.User != nil || u.String() != "https://"+u.Host || addr.Identity == "" {
-		t.Fatal("expected a loopback HTTPS origin and a provider identity")
+	if u.Scheme != "https" || u.Hostname() != host || u.Port() == "" || u.User != nil || u.String() != "https://"+u.Host || addr.Identity == "" {
+		t.Fatalf("expected an HTTPS origin on %s and a provider identity", host)
 	}
 	ca, err := x509.ParseCertificate(addr.CA)
 	mustCore(t, err)
