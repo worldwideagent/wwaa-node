@@ -24,6 +24,7 @@ func TestVectorsPolicy(t *testing.T) {
 		{"refusals", policySteps},
 		{"followed-lists", policySteps},
 		{"reports", policySteps},
+		{"advisories", policyAdvisories},
 	} {
 		t.Run(g.name, func(t *testing.T) {
 			if _, err := os.Stat(filepath.Join("..", "..", "spec", "vectors", "mesh", g.name+".json")); os.IsNotExist(err) {
