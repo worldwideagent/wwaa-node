@@ -60,21 +60,40 @@ func (list topicListings) heard(topic string, r *wwap.Record, from string, now t
 	return -1
 }
 
-// Check the holder again under one lock. A new mark can arrive during the lookup.
+// A mark can change while the node is asking. Use the same check for
+// the stopping rule and the result. The caller holds mu.
+func (n *Node) currentListingLocked(slot string, item *topicListing, topic string, now time.Time) bool {
+	if !item.matches(topic, now) {
+		return false
+	}
+	mark := n.hold.MarkOf(slot, now)
+	return mark == nil || mark.Revision < item.mark.Revision ||
+		!mark.Contradicted() && mark.Compare(item.mark.Revision, item.record.Digest()) == "same"
+}
+
+func (n *Node) lostListings(list topicListings, topic string) int {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	now, lost := n.clock.Now(), 0
+	for slot, item := range list {
+		if item.counted && !n.currentListingLocked(slot, item, topic, now) {
+			item.counted = false
+			lost++
+		}
+	}
+	return lost
+}
+
 func (n *Node) topicItems(list topicListings, topic string) []any {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	now := n.clock.Now()
 	items := []any{}
 	for slot, item := range list {
+		if !n.currentListingLocked(slot, item, topic, now) {
+			continue
+		}
 		r := item.record
-		if !item.matches(topic, now) {
-			continue
-		}
-		mark := n.hold.MarkOf(slot, now)
-		if mark != nil && mark.Revision >= item.mark.Revision && (mark.Contradicted() || mark.Compare(item.mark.Revision, r.Digest()) != "same") {
-			continue
-		}
 		items = append(items, obj{"digest": r.Digest(), "issuer": r.Str("issuer"), "listing_id": r.Str("listing_id"), "title": r.Str("title"),
 			"revision": r.Str("revision"), "from": item.from})
 	}
@@ -177,33 +196,6 @@ func (n *Node) readListing(ctx context.Context, target mesh.Region, x listedTopi
 	return got
 }
 
-// A later answer can supply the record inline. A name still outstanding
-// can be a withdrawal even when the lookup has reached its goal. Follow
-// at most one more page of names, trying another holder after a miss.
-func (n *Node) readTopicItems(ctx context.Context, key mesh.Key, pending []listedTopicItem, seen map[string]bool, take func(mesh.Peer, *answer) int) bool {
-	tried := map[[2]string]bool{}
-	for _, x := range pending {
-		name := x.item["name"].(string)
-		pair := [2]string{x.peer.ID, name}
-		if seen[name] || tried[pair] {
-			continue
-		}
-		if len(tried) == 64 || ctx.Err() != nil {
-			return false
-		}
-		tried[pair] = true
-		if a := n.readListing(ctx, mesh.OfKey(key), x); a != nil {
-			take(x.peer, a)
-		}
-	}
-	for pair := range tried {
-		if !seen[pair[1]] {
-			return false
-		}
-	}
-	return true
-}
-
 // FindTopic returns verified listings as of the lookup and its coverage (MSH-033, MSH-034).
 func (n *Node) FindTopic(ctx context.Context, topic string) (obj, error) {
 	done, ok := n.enterTask()
@@ -239,13 +231,37 @@ func (n *Node) FindTopic(ctx context.Context, topic string) (obj, error) {
 			}
 			return found
 		}
-		lookup = n.lookup(ctx, key, []string{"wwap.listing"}, mesh.Goal{Wanted: 64}, func(p mesh.Peer, a *answer) (uint64, int, bool) {
+		// Read names after all open questions finish. If a withdrawal takes
+		// away the last required result, continue the same lookup with the
+		// same budget. Another holder may supply a copy after a miss.
+		tried := map[[2]string]bool{}
+		readNames := func() int {
+			change := 0
+			for _, x := range pending {
+				name := x.item["name"].(string)
+				pair := [2]string{x.peer.ID, name}
+				if seen[name] || tried[pair] {
+					continue
+				}
+				if len(tried) == 64 || ctx.Err() != nil {
+					break
+				}
+				tried[pair] = true
+				if a := n.readListing(ctx, mesh.OfKey(key), x); a != nil {
+					change += take(x.peer, a)
+				}
+			}
+			return change - n.lostListings(list, topic)
+		}
+		lookup = n.lookup(ctx, key, []string{"wwap.listing"}, mesh.Goal{Wanted: 64}, readNames, func(p mesh.Peer, a *answer) (uint64, int, bool) {
 			for _, item := range a.Unsent {
 				pending = append(pending, listedTopicItem{p, a, item})
 			}
 			return 0, take(p, a), false
 		})
-		unread = !n.readTopicItems(ctx, key, pending, seen, take)
+		unread = slices.ContainsFunc(pending, func(x listedTopicItem) bool {
+			return !seen[x.item["name"].(string)]
+		})
 	}
 	items := n.topicItems(list, topic)
 	slices.SortFunc(items, func(a, b any) int { return cmp.Compare(a.(obj)["digest"].(string), b.(obj)["digest"].(string)) })

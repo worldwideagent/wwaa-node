@@ -452,7 +452,7 @@ func (l *Lookup) Answer(id string, covers bool, region *Region, near []Peer, bes
 		q.path.arrived = true
 	}
 	l.answered = append(l.answered, q)
-	l.foundCount += found
+	l.AddListings(found)
 	if best > l.best {
 		l.best, l.sinceBest = best, 0
 	} else if l.best > 0 {
@@ -467,6 +467,16 @@ func (l *Lookup) Answer(id string, covers bool, region *Region, near []Peer, bes
 		answer.nodes = append(answer.nodes, namedNode{p, Group(first.Binding, first.Address, netip.Addr{}), Level(p.Region, l.target, l.ref)})
 	}
 	q.path.answers = append(q.path.answers, answer)
+}
+
+// AddListings applies the change in the number of matching slots. An answer
+// already in flight or a record read by name may withdraw a result (MSH-033).
+// Keep the paths, address groups and question limit of the same lookup.
+func (l *Lookup) AddListings(change int) {
+	l.foundCount += change
+	if l.end == EndDone && !l.goal.Slot && l.foundCount < l.goal.Wanted {
+		l.end = ""
+	}
 }
 
 // MarkLeftOut notes left-out/1 on a checked answer before calling Take or

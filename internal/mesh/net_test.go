@@ -287,6 +287,74 @@ func TestRegionChange(t *testing.T) {
 	}
 }
 
+// The eighth covering answer may arrive while another question is open.
+// That question can withdraw the only offer that counted (MSH-033).
+func TestLookupLateWithdrawal(t *testing.T) {
+	var starts []Contact
+	for i := range 8 {
+		starts = append(starts, netProof(netPeer(fmt.Sprint("s", i), i, 1, &Region{})))
+	}
+	l := NewLookup("self", OfKey(Key{1}), starts, 0, Goal{Wanted: 1})
+	l.Now, l.EveryPath = true, true
+	ask := func() string {
+		t.Helper()
+		p, ok := l.Next()
+		if !ok {
+			t.Fatalf("expected another question, end %q", l.End())
+		}
+		return p.ID
+	}
+	for i := range 8 {
+		near := []Peer{netPeer(fmt.Sprint("n", i), 8+i, 1, &Region{})}
+		l.Take(ask(), i < 7, &Region{}, near, 0, 0)
+	}
+	first, late := ask(), ask()
+	l.Take(first, true, &Region{}, nil, 0, 1)
+	if _, ok := l.Next(); ok || l.End() != EndDone {
+		t.Fatalf("expected the topic goal, end %q", l.End())
+	}
+	l.Take(late, true, &Region{}, nil, 0, -1)
+	l.Take(ask(), true, &Region{}, nil, 0, 1)
+	if _, ok := l.Next(); ok || l.End() != EndDone {
+		t.Fatalf("expected another offer to finish the lookup, end %q", l.End())
+	}
+}
+
+func TestLookupReadByName(t *testing.T) {
+	var starts []Contact
+	for i := range 8 {
+		starts = append(starts, netProof(netPeer(fmt.Sprint("s", i), i, 1, &Region{})))
+	}
+	l := NewLookup("self", OfKey(Key{1}), starts, 0, Goal{Wanted: 1})
+	l.Now, l.EveryPath = true, true
+	for i := range 8 {
+		p, ok := l.Next()
+		if !ok {
+			t.Fatalf("missing question %d", i)
+		}
+		found := 0
+		if i == 0 {
+			found = 1
+		}
+		l.Take(p.ID, true, &Region{}, []Peer{netPeer("next", 9, 1, &Region{})}, 0, found)
+	}
+	if _, ok := l.Next(); ok || l.End() != EndDone {
+		t.Fatal("the first eight answered and gave one offer")
+	}
+	l.AddListings(-1) // A record fetched by name withdrew the offer.
+	p, ok := l.Next()
+	if !ok || p.ID != "next" {
+		t.Fatalf("skipped the ninth node, end %q", l.End())
+	}
+	l.Take(p.ID, true, &Region{}, nil, 0, 1)
+	if _, ok := l.Next(); ok || l.End() != EndDone {
+		t.Fatal("the ninth node gave another offer")
+	}
+	if n, g, asked, _ := l.Result(); n != 9 || g != 9 || asked != 9 {
+		t.Fatalf("lost the lookup history: %d covering, %d groups, %d asked", n, g, asked)
+	}
+}
+
 func TestLookupWithOpenQuestions(t *testing.T) { // 8 questions at once
 	var starts []Contact
 	for i := range 8 {
