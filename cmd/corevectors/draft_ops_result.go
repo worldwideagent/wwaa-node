@@ -197,10 +197,10 @@ func (x *draftSeller) finishSale(o *draftSale, st M) M {
 		}
 		o.setReceipt(res.Receipt, false)
 	}
-	// An explicit answer and charge must agree before the provider
-	// reports ready (WIR-034). A matching total alone is insufficient.
+	// Check the accepted answer even for a zero charge. A released
+	// reservation has the same amounts (WIR-034, WIR-041).
 	rc := &w.Record{Obj: o.Receipt}
-	if state == "ready" && name != "" && o.receipt != "" && rc.Map("charged")["amount"] != "0" {
+	if state == "ready" && name != "" && o.receipt != "" {
 		// Compute the second name from the original signed answer, before
 		// readForSale translated the acceptance name for the local check.
 		if draftImplements(x.c, draftTestAlgorithm) &&
