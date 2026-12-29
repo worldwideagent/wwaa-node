@@ -76,6 +76,8 @@ For each start, keep these local events.
 All times are elapsed milliseconds on the node's forward clock, rounded
 down separately. If another network change replaces a pending wait, use
 the latest deadline. A request can start later when the node is busy.
+Saving and signing the local records can run during the machine wait.
+Both the wait and this work must finish before the first attempt.
 For the 100 starts of MSH-062 report the spread of the attempts, the
 selected waits and how late the attempts were. Include any starts where
 no attempt was recorded.

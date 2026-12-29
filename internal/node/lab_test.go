@@ -201,7 +201,24 @@ func TestBootWaitAtARestart(t *testing.T) {
 		first = mesh.FirstAttemptWait(rand.New(rand.NewPCG(seed, 1)))
 	}
 	n.rnd = rand.New(rand.NewPCG(seed-1, 1))
-	go n.begin()
+	// Use the whole start path. A slow local signature must not postpone
+	// the draw, and no connection may start while signing is blocked.
+	done := make(chan error, 1)
+	n.signing.Lock()
+	go func() { done <- n.Run() }()
+	defer func() {
+		n.stop()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+	func() {
+		defer n.signing.Unlock()
+		eventually(t, "wait chosen before signing", 3*time.Second, func() bool { return len(events(log, "first_wait")) == 1 })
+		if len(events(log, "first_attempt")) != 0 {
+			t.Fatal("attempt before the node was ready")
+		}
+	}()
 	eventually(t, "the first attempt of the restart", 5*time.Second, func() bool { return len(events(log, "first_attempt")) == 1 })
 	waits := events(log, "first_wait")
 	if len(waits) != 1 || waits[0]["reason"] != "machine" || number(waits[0], "wait_ms") != float64(first.Milliseconds()) {
