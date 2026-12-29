@@ -189,15 +189,16 @@ func later(a, b time.Time) time.Time {
 }
 
 // Copied records that everything that a node holds in a region was copied from
-// it, where the node answered with covers true for that region. A part is done
-// after two different nodes.
+// it, where the node answered with covers true for that region. Under the
+// current MSH-037 only a copy of a whole waiting part counts. The earlier
+// edition splits parts and ends the wait after two different nodes.
 func (c *Covers) Copied(node string, region Region) {
 	var parts []Part
 	for _, p := range c.Parts {
 		switch {
 		case region.Contains(p.Region):
 			parts = p.from(node, parts, c.Now)
-		case p.Region.Contains(region) && len(c.Parts)+region.Bits-p.Region.Bits <= partsMax:
+		case !c.Now && p.Region.Contains(region) && len(c.Parts)+region.Bits-p.Region.Bits <= partsMax:
 			for i := p.Region.Bits; i < region.Bits; i++ { // the pieces that were not copied
 				parts = append(parts, Part{region.Neighbour(i), p.Since, slices.Clone(p.From), slices.Clone(p.Copying)})
 			}
