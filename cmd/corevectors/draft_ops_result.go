@@ -57,6 +57,19 @@ func (x *draftSeller) expire(o *draftSale) {
 	}
 }
 
+// WIR-013. Check a second name against this sale's acceptance. Keep
+// the digest of the signed record when comparing it under the local name.
+func (x *draftSeller) readForSale(o *draftSale, name any, typ string) (*w.Record, error) {
+	r, err := x.read(name, typ)
+	if err != nil || o.acceptance == nil || r.Str("acceptance_digest") == o.acceptance.Digest() {
+		return r, err
+	}
+	if x.matches(r.Str("acceptance_digest"), o.acceptance) {
+		r.Obj["acceptance_digest"] = o.acceptance.Digest()
+	}
+	return r, nil
+}
+
 // WIR-053. A restored provider waits for the latest receipt from the
 // external book before charging or returning money.
 func (x *draftSeller) progress(o *draftSale, st M) M {
@@ -71,7 +84,7 @@ func (x *draftSeller) progress(o *draftSale, st M) M {
 	}
 	candidate := *o
 	if st["newest"] != nil {
-		newest, err := x.e.rec(st["newest"], "wwap.receipt")
+		newest, err := x.readForSale(o, st["newest"], "wwap.receipt")
 		if err != nil {
 			return refused(err)
 		}
@@ -102,7 +115,7 @@ func (x *draftSeller) progress(o *draftSale, st M) M {
 		reply = x.refusal(&candidate, st)
 	}
 	if reply["error"] == nil {
-		if st["stored"] != nil && !candidate.storeRecords(x.e, st) {
+		if st["stored"] != nil && !x.storeRecords(&candidate, st) {
 			return draftError(w.BindingMismatch)
 		}
 		*o = candidate
@@ -118,7 +131,7 @@ func (x *draftSeller) finishSale(o *draftSale, st M) M {
 	var ans *w.Record
 	if st["answer"] != nil {
 		var err error
-		ans, err = x.e.rec(st["answer"], "wwap.answer")
+		ans, err = x.readForSale(o, st["answer"], "wwap.answer")
 		if err != nil {
 			return refused(err)
 		}
@@ -147,7 +160,7 @@ func (x *draftSeller) finishSale(o *draftSale, st M) M {
 	}
 	switch {
 	case st["receipt"] != nil:
-		r, err := x.e.rec(st["receipt"], "wwap.receipt")
+		r, err := x.readForSale(o, st["receipt"], "wwap.receipt")
 		if err != nil {
 			return refused(err)
 		}
@@ -184,7 +197,7 @@ func (x *draftSeller) refusal(o *draftSale, st M) M {
 	if st["refusal"] == nil {
 		return draftState(o)
 	}
-	r, err := x.e.rec(st["refusal"], "wwap.operation")
+	r, err := x.readForSale(o, st["refusal"], "wwap.operation")
 	if err != nil {
 		return refused(err)
 	}
@@ -214,7 +227,7 @@ func (x *draftSeller) refund(o *draftSale, st M) M {
 		return M{"returns": "0"}
 	}
 	if st["receipt"] != nil {
-		r, err := x.e.rec(st["receipt"], "wwap.receipt")
+		r, err := x.readForSale(o, st["receipt"], "wwap.receipt")
 		if err != nil {
 			return refused(err)
 		}
@@ -308,10 +321,10 @@ func (x *draftSeller) giveBack(st M) M {
 
 // WIR-038. Bind the actual signed bodies before accepting any request
 // to sign them again. The candidate only becomes visible on success.
-func (o *draftSale) storeRecords(e env, st M) bool {
+func (x *draftSeller) storeRecords(o *draftSale, st M) bool {
 	byType := map[string]*w.Record{}
 	for _, name := range strs(st["stored"]) {
-		r, err := e.rec(name, "")
+		r, err := x.readForSale(o, name, "")
 		if err != nil || byType[r.Type] != nil || (r.Type != "wwap.operation" && r.Type != "wwap.receipt" && r.Type != "wwap.answer") {
 			return false
 		}
@@ -352,7 +365,7 @@ func (o *draftSale) storeRecords(e env, st M) bool {
 // WIR-038. A request to sign a record again cannot supply its own
 // evidence of issuance. Only a digest already in the history qualifies.
 func (x *draftSeller) signAgain(st M) M {
-	r, err := x.e.rec(st["record"], "")
+	r, err := x.read(st["record"], "")
 	if err != nil {
 		return refused(err)
 	}
@@ -369,7 +382,7 @@ func (x *draftSeller) signAgain(st M) M {
 		caller = r.Str("audience")
 	}
 	o := x.find(caller, r.Str("operation_key"))
-	if o == nil || o.quote == nil || r.Str("issuer") != o.Provider || r.Str("acceptance_digest") != o.AcceptanceDigest {
+	if o == nil || o.quote == nil || r.Str("issuer") != o.Provider || !x.matches(r.Str("acceptance_digest"), o.acceptance) {
 		return draftError(w.BindingMismatch)
 	}
 	var issued string
