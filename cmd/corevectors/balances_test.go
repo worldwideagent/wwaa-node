@@ -79,6 +79,21 @@ func TestBalanceMalformedInputs(t *testing.T) {
 	}
 }
 
+func TestReturnIssuedBeforeFinalityButReceivedAfterSpending(t *testing.T) {
+	const end = "2030-07-10T01:00:01Z"
+	paper := takeBack("r", "p", "8", "2030-07-10T01:00:02Z")
+	paper["paper"].(M)["issued_at"] = balanceStart
+	got := runBalances(t, "0", payIn("p", "10", end, true),
+		M{"do": "spend", "amount": "7", "at": end}, paper, paper)
+	want := M{"free": "0", "waits": "0", "owes": "5", "lost": "0",
+		"listed": []any{M{"digest": "r", "open": "5"}}}
+	for i, result := range got[2:] {
+		if !w.Equal(result, want) {
+			t.Fatalf("delivery %d: got %v, want %v", i+1, result, want)
+		}
+	}
+}
+
 func TestPartialReturnAndReplayOnFinality(t *testing.T) {
 	const end = "2030-07-10T01:00:01Z"
 	partial := takeBack("first", "p", "4", balanceStart)
