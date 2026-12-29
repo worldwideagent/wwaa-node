@@ -25,7 +25,7 @@ func draftReplies(e env, c M) any {
 			err = w.CheckAnswer(q, a, ans, nil)
 		}
 		if err == nil {
-			err = checkAnswerCharge(q, ans, r)
+			err = w.CheckReceiptPayees(q, ans, r)
 		}
 		if err != nil {
 			return refused(err)
@@ -47,7 +47,7 @@ func draftReplies(e env, c M) any {
 				result["counts"] = companion.Str("state") == "ready" && w.CheckOperation(q, a, companion) == nil
 			case "wwap.receipt":
 				result["counts"] = w.CheckReceipt(q, a, companion, nil) == nil &&
-					companion.Map("charged")["amount"] != "0" && checkAnswerCharge(q, r, companion) == nil
+					companion.Map("charged")["amount"] != "0" && w.CheckReceiptPayees(q, r, companion) == nil
 			}
 			if result["counts"] == true {
 				break
@@ -77,36 +77,6 @@ func draftReplies(e env, c M) any {
 		result["late_charge"] = amount.Sign() > 0 && !r.Time("issued_at").Before(end)
 	}
 	return result
-}
-
-// WIR-041. Compare the amount for each payee, even if the total looks
-// plausible. A receipt can list payees in a different order.
-func checkAnswerCharge(q, ans, receipt *w.Record) error {
-	if receipt.Str("answer_digest") != ans.Digest() {
-		return w.Refuse(w.BindingMismatch, "the receipt names a different answer")
-	}
-	amounts, _, err := w.ChargeOf(q, ans)
-	if err != nil {
-		return err
-	}
-	type payee struct{ identity, role string }
-	key := func(p M) payee { return payee{s(p["identity"]), s(p["role"])} }
-	remaining := map[payee]*big.Int{}
-	for i, p := range q.Map("terms")["payees"].([]any) {
-		k := key(p.(M))
-		if remaining[k] == nil {
-			remaining[k] = new(big.Int)
-		}
-		remaining[k].Add(remaining[k], bi(amounts[i]))
-	}
-	for _, item := range receipt.Arr("payees") {
-		p := item.(M)
-		limit := remaining[key(p)]
-		if limit == nil || limit.Sub(limit, bi(p["amount"])).Sign() < 0 {
-			return w.Refuse(w.BindingMismatch, "receipt charges more than the answer permits for a payee")
-		}
-	}
-	return nil
 }
 
 // WIR-036 and WIR-041. A correction naming an unseen predecessor is
@@ -234,7 +204,7 @@ func draftSetAside(e env, c M) any {
 	for _, item := range receipts {
 		i, r := item.pos, item.r
 		if ans := answers[r.Str("answer_digest")]; ans != nil {
-			faults[i] = checkAnswerCharge(q, ans, r)
+			faults[i] = w.CheckReceiptPayees(q, ans, r)
 		}
 		if faults[i] == nil {
 			faults[i] = lines.add(r, known)
