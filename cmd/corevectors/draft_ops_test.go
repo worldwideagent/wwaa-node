@@ -91,6 +91,30 @@ func TestDraftReissueNeedsAnIssuedRecord(t *testing.T) {
 	}
 }
 
+func TestDraftFinishChecksTheAcceptanceNamedByTheAnswer(t *testing.T) {
+	e := draftInputs(t, "operations")
+	answer := maps.Clone(e.recs["answer"].(M))
+	e.recs["alternate"] = answer
+	c := M{"quotes": []any{"quote"}, "balance": "10000000", "algorithms": []any{w.DigestName, draftTestAlgorithm},
+		"steps": []any{
+			M{"do": "accept", "at": "2026-12-22T10:00:30Z", "acceptance": "acceptance"},
+			M{"do": "finish", "state": "ready", "at": "2026-12-22T10:01:00Z", "answer": "alternate"},
+			M{"do": "lookup", "record": "lookup-10:01", "at": "2026-12-22T10:01:00Z"}}}
+	check := func(paper, state string, code any) {
+		t.Helper()
+		name := draftDigest(e.recs[paper].(M), draftTestAlgorithm)
+		answer["acceptance_digest"] = name
+		got := draftOperations(e, c).([]any)
+		if got[1].(M)["error"] != code || got[2].(M)["state"] != state || answer["acceptance_digest"] != name {
+			t.Fatalf("finish with %s, lookup and original reference: %v", paper, got)
+		}
+	}
+	check("acceptance", "ready", nil)
+	check("quote", "accepted", w.BindingMismatch)
+	delete(c, "algorithms")
+	check("acceptance", "accepted", w.UnsupportedSuite)
+}
+
 func TestDraftRecomputedReferenceMustMatch(t *testing.T) {
 	e := draftInputs(t, "operations")
 	close := maps.Clone(e.recs["close"].(M))
