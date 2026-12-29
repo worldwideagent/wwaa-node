@@ -166,9 +166,12 @@ func CheckRequest(r *Record, input []byte, o Offer, now time.Time) error {
 	if o.Unavailable {
 		return fail(NotAvailable, "the service is not available")
 	}
-	// WIR-028: the caller names how it can pay, and the provider accepts none of it.
+	// WIR-028: a shared "none" pair cannot pay for a priced service.
 	if want := r.Arr("payment"); len(want) > 0 && o.asksPrice() {
-		if !slices.ContainsFunc(want, func(p any) bool { return hasPair(o.Payment, obj(p)["rail"], obj(p)["record_keeper"]) }) {
+		if !slices.ContainsFunc(want, func(p any) bool {
+			pair := obj(p)
+			return pair["rail"] != "none" && hasPair(o.Payment, pair["rail"], pair["record_keeper"])
+		}) {
 			return fail(NotAvailable, "none of the ways to pay in the request is accepted")
 		}
 	}

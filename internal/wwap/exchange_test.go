@@ -63,6 +63,34 @@ type failedJournal struct{}
 
 func (failedJournal) Append(any) error { return io.ErrClosedPipe }
 
+// A provider can serve both free and priced requests. Listing only "none"
+// is different from leaving the caller's choice of payment open (WIR-028).
+func TestRequestAtMixedProvider(t *testing.T) {
+	now := at("2026-12-22T10:00:00Z")
+	none := M{"rail": "none", "record_keeper": "shop"}
+	paid := M{"rail": "clearing", "record_keeper": "bank"}
+	for _, tc := range []struct {
+		name string
+		free bool
+		want []any
+		code string
+	}{
+		{"no preference", false, nil, ""},
+		{"free only", false, []any{none}, NotAvailable},
+		{"free service", true, []any{none}, ""},
+		{"common paid pair", false, []any{none, paid}, ""},
+		{"different keeper", false, []any{none, M{"rail": "clearing", "record_keeper": "other"}}, NotAvailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			offer := Offer{Identity: "shop", Payment: []any{none, paid}, Free: tc.free}
+			req := &Record{Obj: M{"audience": "shop", "payment": tc.want}}
+			if err := CheckRequest(req, nil, offer, now); CodeOf(err) != tc.code {
+				t.Fatalf("got %v, want code %q", err, tc.code)
+			}
+		})
+	}
+}
+
 // TestExchange runs one purchase over the HTTP handler with real signatures
 // and restarts between quote, acceptance, delivery and lookup.
 func TestExchange(t *testing.T) {
