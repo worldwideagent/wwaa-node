@@ -33,7 +33,7 @@ Include a test for every bug fix or rule change.
 ## Compare two Core editions
 
 The ordinary command uses the edition bundled with the node. To compare
-the later [Core draft](https://github.com/worldwideagent/wwaa-spec/tree/4aa3c8487b1743df650bdc815f08db8d6308df59/standard),
+the later [Core draft](https://github.com/worldwideagent/wwaa-spec/tree/7c7ae5bfd91e9df322d13527d933ad2206a8a547/standard),
 check out that revision alongside the node as `../wwaa-spec`. Run the
 following commands from the node root.
 

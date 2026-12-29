@@ -29,7 +29,9 @@ type draftSale struct {
 type draftSeller struct {
 	seller
 	sales, backup, missing []*draftSale
-	restored, announced    time.Time
+	restored               *time.Time
+	announced              time.Time
+	rebuilding             bool
 	nonces                 map[[2]string]time.Time
 }
 
@@ -79,7 +81,9 @@ func (x *draftSeller) target(st M) *draftSale {
 // against every working key that signed it, including after the decision.
 func (x *draftSeller) view() {
 	x.open()
-	x.p.Announced, x.p.Restored = x.announced, x.restored
+	if x.rebuilding {
+		x.p.Announced, x.p.Restored = x.announced, *x.restored
+	}
 	for _, o := range x.sales {
 		op := o.Operation
 		if o.quote != nil {
@@ -137,6 +141,11 @@ func (x *draftSeller) accept(st M) M {
 			if other.quote == quote && other.State != "refused" {
 				return draftError(w.OperationKeyConflict)
 			}
+		}
+		// WIR-053. Rebuilding brings back decisions, not unused quotes.
+		// In the same second the quote could predate the restore.
+		if x.restored != nil && !quote.Time("issued_at").After(*x.restored) {
+			return draftError(w.QuoteExpired)
 		}
 	}
 	op, err := x.p.Accept(a, nil)
@@ -294,7 +303,7 @@ func cloneSales(sales []*draftSale) []*draftSale {
 }
 
 func (x *draftSeller) incomplete() bool {
-	return !x.restored.IsZero() && (x.announced.IsZero() || x.now.Before(x.announced.Add(90*24*time.Hour)))
+	return x.rebuilding && (x.announced.IsZero() || x.now.Before(x.announced.Add(90*24*time.Hour)))
 }
 
 func (x *draftSeller) restoreSales(st M) {
@@ -316,7 +325,8 @@ func (x *draftSeller) restoreSales(st M) {
 		}
 		x.sales = cloneSales(x.sales)
 	}
-	x.restored, x.announced = x.now, time.Time{}
+	x.restored, x.announced = new(x.now), time.Time{}
+	x.rebuilding = true
 	for _, o := range x.sales {
 		o.checkKeeper = o.Price != "0" && o.RecordKeeper != o.Provider
 		o.waiting = o.State == "accepted" || o.State == "unknown" || (o.Price != "0" && o.RecordKeeper == o.Provider)
@@ -333,5 +343,5 @@ func (x *draftSeller) rebuildSales() {
 		}
 	}
 	x.missing = nil
-	x.restored, x.announced = time.Time{}, time.Time{}
+	x.rebuilding = false
 }
