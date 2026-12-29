@@ -128,7 +128,7 @@ func (h *Holder) find(q *wwap.Record, asker string, near []Peer, covers bool, no
 	if w.region != nil {
 		items, next.pos, more = h.search(&w, h.startAt(q.Str("after"), mark), now)
 	}
-	with, evidence = h.enclose(items, q.Int("bytes"))
+	with, evidence = h.enclose(items, q.Int("bytes"), q.Obj["sign"] == true)
 	list := make([]any, len(items))
 	for i, it := range items {
 		list[i] = map[string]any{"name": it.Name, "type": it.Type, "size": strconv.FormatInt(it.Size, 10)}
@@ -439,8 +439,9 @@ func (h *Holder) gather(w *wanted, after uint64) (out []*item, ok bool) {
 }
 
 // enclose gives the records in the order of the items, up to the first that does not
-// fit, and the evidence that they need, each once (MSH-022).
-func (h *Holder) enclose(items []*item, room int64) (with []map[string]any, evidence map[string]any) {
+// fit, and the evidence that they need, each once (MSH-022). The evidence of a
+// signed answer still goes along when it also serves one of the records.
+func (h *Holder) enclose(items []*item, room int64, signed bool) (with []map[string]any, evidence map[string]any) {
 	evidence, with = newEvidence(), []map[string]any{}
 	sent := map[*item]bool{}
 	for _, it := range items {
@@ -448,7 +449,10 @@ func (h *Holder) enclose(items []*item, room int64) (with []map[string]any, evid
 		size := it.Size
 		for _, e := range h.needed(it) {
 			if !sent[e] {
-				need, size = append(need, e), size+e.Size
+				need = append(need, e)
+				if !signed || e.Issuer != h.self {
+					size += e.Size
+				}
 			}
 		}
 		if size > room {

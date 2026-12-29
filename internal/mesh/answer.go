@@ -153,8 +153,8 @@ func answerCovers(f *wwap.Record, w *wanted) bool {
 }
 
 // withinBytes: the records and the evidence that they need have at most the bytes that
-// the question allows (MSH-018). Evidence of the answering node does not count,
-// because the signature of the answer can need it.
+// the question allows (MSH-018). Only a signed answer leaves the evidence of
+// the answering node out of the sum (MSH-022).
 func withinBytes(q, f *wwap.Record, body map[string]any) error {
 	total := int64(0)
 	add := func(v any) error {

@@ -547,8 +547,17 @@ func holdFound(t *testing.T, _ *holdFile, c obj) any {
 	body := c["body"].(obj)
 	record, _ := body["record"].(obj)
 	list, _ := body["with"].([]any)
+	// Fill in a test identity only for signers without a first record in the answer.
+	evidence, _ := body["evidence"].(obj)
+	identities, _ := evidence["identity_records"].([]any)
+	given := make(map[string]bool)
+	for _, r := range identities {
+		if first, ok := r.(obj); ok && first["sequence"] == "0" {
+			given[identityIn(first)] = true
+		}
+	}
 	for _, x := range append(slices.Clone(list), any(record)) {
-		if id := signerIn(x.(obj)); id != "" && !h.knows(id) {
+		if id := signerIn(x.(obj)); id != "" && !given[id] && !h.knows(id) {
 			know(t, h, id, 0)
 		}
 	}

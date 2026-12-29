@@ -263,6 +263,44 @@ func TestHoldEvidence(t *testing.T) {
 	wantResult(t, "with the first identity record alone", putOne(h, old, anna.evidence(false), later.Add(500*day)), "refused", wwap.EvidenceMissing)
 }
 
+// A signature on the answer and one on the listing can share an identity.
+func TestHoldAnswerSharesItsOwnEvidence(t *testing.T) {
+	p := newPerson(t, "seller")
+	a, b := openTest(t, wwap.Policy{}), openTest(t, wwap.Policy{})
+	a.self = p.id
+	a.SetRegion(&Region{})
+	now := testStart.Add(time.Hour)
+	listing := signWith(t, plainListing(p.id, "x", "/ops/cryo", p.id, testStart), p.keys[0])
+	wantResult(t, "listing", putOne(a, listing, p.evidence(false), now), "kept", "")
+	raw, err := wwap.Canonical(listing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sign := range []bool{false, true} {
+		ask := searchFor(t, OfKey(KeyOf("topic", "/ops/cryo")).String(), []any{"wwap.listing"}, 1, now).Obj
+		ask["bytes"], ask["sign"] = int64(len(raw)), sign
+		q := member(t, ask)
+		found, with, evidence, err := a.Find(q, "", nil, true, now)
+		if err != nil || len(found["items"].([]any)) != 1 {
+			t.Fatal(found, err)
+		}
+		if !sign {
+			if len(with) != 0 {
+				t.Fatal("the listing and its identity do not fit")
+			}
+			continue
+		}
+		if len(with) != 1 || len(evidence["identity_records"].([]any)) != 1 {
+			t.Fatal("the signed answer can enclose the listing and must supply the shared identity")
+		}
+		body := obj{"record": signWith(t, found, p.keys[0]), "with": []any{with[0]}, "evidence": evidence}
+		answer, err := CheckAnswer(q, p.id, body, b, now)
+		if err != nil || len(answer.Records) != 1 || answer.Records[0].Digest() != digestOf(t, listing) {
+			t.Fatal(answer, err)
+		}
+	}
+}
+
 // TestHoldAnswer sends records from one holder to another as a question and its answer
 // do, with real signatures, and spoils one of them on the way.
 func TestHoldAnswer(t *testing.T) {
