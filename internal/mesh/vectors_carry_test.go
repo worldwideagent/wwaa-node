@@ -180,6 +180,7 @@ func carryBundle(t *testing.T, _, c carryCase) {
 
 func carryParcel(t *testing.T, file, c carryCase) {
 	m := NewMailbox(0)
+	var after uint64
 	for id, space := range c["space"].(map[string]any) {
 		m.ServeWithSpace(id, int(space.(int64)))
 	}
@@ -204,12 +205,25 @@ func carryParcel(t *testing.T, file, c carryCase) {
 				t.Fatal(err)
 			}
 			asker, _ := s["asker"].(string)
-			waiting, _, err := m.Ask(region, asker, 0, now)
-			names := []string{}
-			for _, w := range waiting {
-				names = append(names, w.Name)
+			limit, paged := s["limit"].(int64)
+			room, _ := s["bytes"].(int64)
+			if !paged {
+				limit = 256
 			}
-			got = carryErrorOr(err, map[string]any{"items": carryAny(names)})
+			if s["resume"] != true {
+				after = 0
+			}
+			page, _, err := m.Page(region, asker, after, int(limit), int(room), now)
+			after = page.Next
+			names := make([]any, len(page.Items))
+			for j, w := range page.Items {
+				names[j] = w.Name
+			}
+			answer := map[string]any{"items": names}
+			if paged {
+				answer["with"], answer["more"] = names[:page.With], page.More
+			}
+			got = carryErrorOr(err, answer)
 		case "received":
 			held, err := wwap.CheckRecord(s["record"], "wwap.held")
 			if err == nil {

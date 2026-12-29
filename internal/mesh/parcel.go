@@ -497,19 +497,55 @@ func (b *Box) deleteObjects(parcel string) {
 // tells that the region is the `to` key of a recipient. For every other region
 // the caller goes on as if this mailbox had no parcel.
 func (m *Mailbox) Ask(region Region, asker string, from uint64, now time.Time) (parcels []*Waiting, mine bool, err error) { // MSH-046
+	page, mine, err := m.read(region, asker, from, 0, 0, now)
+	return page.Items, mine, err
+}
+
+// ParcelPage separates the listed items from the prefix enclosed in the answer.
+// Next is the local position after the last listed item, even if With is zero.
+type ParcelPage struct {
+	Items []*Waiting
+	With  int
+	Next  uint64
+	More  bool
+}
+
+// Page applies the limit and byte budget of a question for parcels (MSH-018,
+// MSH-019, MSH-022, MSH-046). The caller checks the signature and the cursor.
+// As with Ask, mine is false for any region other than the exact destination.
+func (m *Mailbox) Page(region Region, asker string, from uint64, limit, room int, now time.Time) (ParcelPage, bool, error) {
+	if limit < 1 || limit > 256 || room < 0 || room > 1<<20 {
+		return ParcelPage{}, false, carryErr(wwap.Malformed, "invalid question limit or byte budget")
+	}
+	return m.read(region, asker, from, limit, room, now)
+}
+
+func (m *Mailbox) read(region Region, asker string, from uint64, limit, room int, now time.Time) (page ParcelPage, mine bool, err error) {
 	box := m.Boxes[region.String()]
 	if box == nil {
-		return nil, false, nil
+		return page, false, nil
 	}
 	if asker != box.ID {
-		return nil, true, carryErr(wwap.NotAuthorized, "only the recipient may ask for its parcels")
+		return page, true, carryErr(wwap.NotAuthorized, "only the recipient may ask for its parcels")
 	}
+	page.Next = from
 	for _, w := range box.Waiting {
-		if w.Position >= from && now.Before(w.Expires) {
-			parcels = append(parcels, w)
+		if w.Position < from || !now.Before(w.Expires) {
+			continue
 		}
+		if limit > 0 && len(page.Items) == limit {
+			page.More = true
+			break
+		}
+		// Stop enclosing at the first miss. The file travels separately.
+		if page.With == len(page.Items) && w.Size <= room {
+			room -= w.Size
+			page.With++
+		}
+		page.Items = append(page.Items, w)
+		page.Next = w.Position + 1
 	}
-	return parcels, true, nil
+	return page, true, nil
 }
 
 // Delivered deletes the parcels that a recipient has. held is a wwap.held record
