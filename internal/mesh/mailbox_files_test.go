@@ -37,6 +37,34 @@ func TestMailboxHugeFileCountHasConstantWork(t *testing.T) {
 	}
 }
 
+func TestMailboxTileUsesItsRecipientsAllowance(t *testing.T) {
+	to := carryID(1)
+	content := bytes.Repeat([]byte("a"), wwap.PieceBytes+1)
+	parcel, err := FileParcel(to, content, "urn:example:seal/1", false, testStart, testStart.Add(day))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, pieces := FileOf(content)
+	tile := Path(pieceNames(pieces), 0)
+	p, err := OpenParcel(parcel, testStart)
+	if err != nil {
+		t.Fatal(err)
+	}
+	full := 4 * (p.Size + len(tile))
+	m := NewMailbox(2_000_000)
+	m.ServeWithSpace(to, full-1)
+	if r := m.Offer(parcel, "g", testStart); r.Status != "kept" {
+		t.Fatal(r)
+	}
+	if r := m.OfferObject(tile, testStart); r.Code == nil || *r.Code != wwap.Busy {
+		t.Fatalf("one byte short: %+v", r)
+	}
+	m.ServeWithSpace(to, full)
+	if r := m.OfferObject(tile, testStart); r.Status != "kept" {
+		t.Fatalf("exact fit: %+v", r)
+	}
+}
+
 func TestMailboxSharedObjectHasAParcelLifetime(t *testing.T) {
 	for _, sameRecipient := range []bool{false, true} {
 		name := "two recipients"

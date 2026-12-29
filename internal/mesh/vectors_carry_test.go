@@ -181,8 +181,7 @@ func carryBundle(t *testing.T, _, c carryCase) {
 func carryParcel(t *testing.T, file, c carryCase) {
 	m := NewMailbox(0)
 	for id, space := range c["space"].(map[string]any) {
-		m.Serve(id)
-		m.Space = int(space.(int64)) // both have the same in every case
+		m.ServeWithSpace(id, int(space.(int64)))
 	}
 	records := file["records"].(map[string]any)
 	for i, x := range c["steps"].([]any) {

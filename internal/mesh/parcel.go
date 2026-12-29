@@ -255,13 +255,14 @@ func makeParcel(to string, content []byte, file map[string]any, seal any, now, e
 
 // Mailbox keeps parcels for the identities that its operator agreed to serve.
 type Mailbox struct { // MSH-046
-	Space int             // bytes for each recipient, as published
+	Space int             // default bytes for each recipient
 	Boxes map[string]*Box // by the region of the `to` key of the recipient
 }
 
 // Box holds what waits for one recipient.
 type Box struct {
 	ID      string
+	Space   *int                                `json:",omitempty"` // nil uses the mailbox default, including on older stores
 	Waiting []*Waiting                          // in the order of arrival
 	Gone    map[string]Gone                     // delivered ones by name, until they expire
 	Objects map[string]map[string]*ParcelObject // parcel: raw-bytes name
@@ -310,6 +311,12 @@ func (m *Mailbox) Serve(id string) {
 	}
 }
 
+// ServeWithSpace sets this recipient's byte allowance. A reduction never evicts mail.
+func (m *Mailbox) ServeWithSpace(id string, space int) {
+	m.Serve(id)
+	m.Boxes[boxKey(id)].Space = &space
+}
+
 func (m *Mailbox) Refuse(id string) { delete(m.Boxes, boxKey(id)) }
 
 // Offer takes a parcel that came from an address group. What has expired takes space
@@ -327,8 +334,7 @@ func (m *Mailbox) Offer(record map[string]any, group string, now time.Time) Resu
 	if box.has(name) { // once before it expires, also after its delivery
 		return known(name)
 	}
-	// At most a quarter for one address group, and nothing old is dropped.
-	if all, same := box.used(group); same+p.Size > m.Space/4 || all+p.Size > m.Space {
+	if !m.fits(box, group, p.Size) {
 		return refused(name, wwap.Busy)
 	}
 	c, err := wwap.Canonical(record)
@@ -338,6 +344,16 @@ func (m *Mailbox) Offer(record map[string]any, group string, now time.Time) Resu
 	box.Waiting = append(box.Waiting, &Waiting{Name: name, Position: box.Next, Group: group, Size: p.Size, Expires: p.Expires, Record: c, File: p.File})
 	box.Next++
 	return kept(name)
+}
+
+// Parcels and their file bytes share the same recipient and address group limits.
+func (m *Mailbox) fits(box *Box, group string, size int) bool {
+	space := m.Space
+	if box.Space != nil {
+		space = *box.Space
+	}
+	all, same := box.used(group)
+	return size <= space/4-same && size <= space-all
 }
 
 // used is the space that all parcels take, and those of one address group.
@@ -388,8 +404,7 @@ func (m *Mailbox) OfferObject(data []byte, now time.Time) Result {
 			if !ok {
 				continue
 			}
-			all, same := box.used(w.Group)
-			if same+len(data) > m.Space/4 || all+len(data) > m.Space {
+			if !m.fits(box, w.Group, len(data)) {
 				return refused(name, wwap.Busy)
 			}
 			if box.Objects == nil {
