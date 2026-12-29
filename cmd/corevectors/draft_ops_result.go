@@ -184,6 +184,21 @@ func (x *draftSeller) finishSale(o *draftSale, st M) M {
 		}
 		o.setReceipt(res.Receipt, false)
 	}
+	// An explicit answer and charge must agree before the provider
+	// reports ready (WIR-034). A matching total alone is insufficient.
+	rc := &w.Record{Obj: o.Receipt}
+	if state == "ready" && st["answer"] != nil && o.receipt != "" && rc.Map("charged")["amount"] != "0" {
+		// Compute the second name from the original signed answer, before
+		// readForSale translated the acceptance name for the local check.
+		if draftImplements(x.c, draftTestAlgorithm) &&
+			rc.Str("answer_digest") == draftDigest(x.e.recs[s(st["answer"])].(M), draftTestAlgorithm) {
+			rc.Obj = maps.Clone(rc.Obj)
+			rc.Obj["answer_digest"] = ans.Digest()
+		}
+		if err := w.CheckReceiptPayees(o.quote, ans, rc); err != nil {
+			return refused(err)
+		}
+	}
 	o.revise(state, x.now)
 	return draftState(o)
 }
