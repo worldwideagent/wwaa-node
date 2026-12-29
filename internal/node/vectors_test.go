@@ -191,6 +191,7 @@ func caseCopyFrom(t *testing.T, c nodeCase) any {
 			after = i
 		}
 	}
+	n.renewCopies()
 	for i, x := range list { // the one after the last one was copied from longest ago
 		part, ok := mesh.CopyFrom(region, n.table.Get(x.ID).Region)
 		if !ok {
@@ -201,7 +202,6 @@ func caseCopyFrom(t *testing.T, c nodeCase) any {
 		progress := copyProgress{Last: now.Add(time.Duration(turn-len(list)) * time.Minute), Waits: mesh.Waits{Next: now.Add(time.Duration(x.Wait) * time.Second)}}
 		n.copies[x.ID] = &copyFrom{Region: part.String(), copyProgress: progress, Notices: &progress}
 	}
-	n.heldBack = n.covers.Held
 	best := n.nextCopy(now)
 	if best == nil {
 		return obj{"from": nil, "region": nil}

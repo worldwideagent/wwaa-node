@@ -77,8 +77,8 @@ func TestCopyOnlyNoticesDue(t *testing.T) {
 	now := n.clock.Now()
 	copy := &copyFrom{Region: "/0", Notices: &copyProgress{}}
 	copy.Waits.Next = now.Add(time.Hour)
+	n.renewCopies()
 	n.copies["a"] = copy
-	n.heldBack = n.covers.Held
 	if c, notices := n.nextCopyLong(now); c == nil || !notices {
 		t.Fatal("notices waited with no ordinary records due")
 	}

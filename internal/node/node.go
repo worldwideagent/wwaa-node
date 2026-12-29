@@ -101,7 +101,6 @@ type Node struct {
 	slotAt       map[string]time.Time // with -final: when a slot last started an action at once (MSH-035)
 	regions      mesh.Neighbours      // with -waits long: in place of checks
 	formerAt     time.Time            // with -waits long: when it last tried a former contact in task 6
-	heldBack     int                  // covers.Held when the waits of task 2 last ended
 	findable     map[string]foundable // what the node knew about the copies of its records before the start, by digest
 	mine         map[string]bool      // digests of records that this node has signed, as far as it has seen them
 	turns        int                  // publishing turns so far
@@ -392,6 +391,9 @@ func (n *Node) save() error {
 		f := stateFile{Table: t, Covers: n.covers, Timer: n.timer, Checks: n.checks, Guard: n.guard, Info: n.info, Hands: n.hands, ReadBack: n.readBack,
 			Moved: n.moved, Reached: n.reached, Stated: n.stated, Second: n.second, Hosts: n.hosts, Gone: n.gone, Heard: n.outside.heardUntil(now), Young: n.young, Choosing: n.choosing,
 			Foreign: n.foreignNamesLocked()}
+		if n.cfg.Final {
+			n.renewCopies()
+		}
 		if n.rules.long {
 			f.Findable, f.Copies, f.Regions, f.FormerAt = n.findableNow(), n.copies, n.regions, n.formerAt
 			f.SinceNotices = n.sinceNotices
@@ -538,6 +540,9 @@ func (n *Node) upFrom(id string, offered *mesh.Region) {
 	c, i := n.table.Get(id), n.info[id]
 	if c != nil {
 		n.covers.Answered(now)
+		if n.cfg.Final {
+			n.renewCopies() // the answer itself may end a long silence
+		}
 		if offered != nil {
 			n.covers.Source(id, *offered)
 		}
