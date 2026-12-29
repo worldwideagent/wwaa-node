@@ -74,7 +74,21 @@ func TestDraftPerPayeeCap(t *testing.T) {
 	q := w.Bare("wwap.quote", M{"terms": M{"payees": []any{pay("a", "8"), pay("b", "3")}}})
 	ans := w.Bare("wwap.answer", M{"extensions": M{w.ExtCharge: []any{"6", "2"}}})
 	check := func(payees ...any) error {
-		return checkAnswerCharge(q, ans, w.Bare("wwap.receipt", M{"answer_digest": ans.Digest(), "payees": payees}))
+		return w.CheckReceiptPayees(q, ans, w.Bare("wwap.receipt", M{"answer_digest": ans.Digest(), "payees": payees}))
+	}
+	// Before receiving the answer, enforce the quote across all rows
+	// for the same payee. Receiving the answer lowers the limit.
+	quoted := func(parts ...any) error {
+		return w.CheckReceiptPayees(q, nil, w.Bare("wwap.receipt", M{"payees": parts}))
+	}
+	if err := quoted(pay("b", "3"), pay("a", "8")); err != nil {
+		t.Fatal(err)
+	}
+	if err := quoted(pay("a", "4"), pay("b", "2"), pay("a", "5")); w.CodeOf(err) != w.BindingMismatch {
+		t.Fatalf("above the quote before the answer: %v", err)
+	}
+	if err := quoted(pay("c", "0")); w.CodeOf(err) != w.BindingMismatch {
+		t.Fatalf("payee outside the quote: %v", err)
 	}
 	if err := check(pay("b", "2"), pay("a", "6")); err != nil {
 		t.Fatal(err)

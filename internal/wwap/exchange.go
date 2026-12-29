@@ -324,9 +324,14 @@ func checkReceiptNamed(q, op *Record) error {
 
 // ChargeOf gives what an answer asks for each payee of the quote and the sum: the
 // amounts of the quote, or those of charge/1, which are never above them (WIR-041).
+// Without an answer, use the limits in the quote.
 func ChargeOf(q, ans *Record) ([]string, *big.Int, error) {
 	payees := q.Map("terms")["payees"].([]any)
-	asked, less := ans.Map("extensions")[ExtCharge].([]any)
+	var asked []any
+	less := false
+	if ans != nil {
+		asked, less = ans.Map("extensions")[ExtCharge].([]any)
+	}
 	if less && len(asked) != len(payees) {
 		return nil, nil, fail(BindingMismatch, "charge/1 has %d amounts for %d payees", len(asked), len(payees))
 	}
@@ -379,19 +384,40 @@ func CheckReceipt(q, a, rc, prev *Record) error {
 	if chargeable(rc).Cmp(num(q.Map("price")["amount"])) > 0 {
 		return fail(BindingMismatch, "charged and still_chargeable exceed the price")
 	}
-	type who struct{ id, role string }
-	agreed := map[who]bool{}
-	for _, p := range q.Map("terms")["payees"].([]any) {
-		m := p.(map[string]any)
-		agreed[who{m["identity"].(string), m["role"].(string)}] = true
-	}
-	for _, p := range rc.Arr("payees") {
-		m := p.(map[string]any)
-		if !agreed[who{m["identity"].(string), m["role"].(string)}] {
-			return fail(BindingMismatch, "a payee of the receipt is not in the terms")
-		}
+	if err := CheckReceiptPayees(q, nil, rc); err != nil {
+		return err
 	}
 	return CheckNextReceipt(prev, rc)
+}
+
+// CheckReceiptPayees adds receipt rows by identity and role (WIR-036).
+// Only the charge/1 amounts follow the order of the quote (WIR-041).
+func CheckReceiptPayees(q, ans, rc *Record) error {
+	if ans != nil && rc.Str("answer_digest") != ans.Digest() {
+		return fail(BindingMismatch, "the receipt names a different answer")
+	}
+	amounts, _, err := ChargeOf(q, ans)
+	if err != nil {
+		return err
+	}
+	type payee struct{ identity, role string }
+	key := func(row map[string]any) payee { return payee{row["identity"].(string), row["role"].(string)} }
+	left := map[payee]*big.Int{}
+	for i, part := range q.Map("terms")["payees"].([]any) {
+		k := key(obj(part))
+		if left[k] == nil {
+			left[k] = new(big.Int)
+		}
+		left[k].Add(left[k], num(amounts[i]))
+	}
+	for _, part := range rc.Arr("payees") {
+		row := obj(part)
+		limit := left[key(row)]
+		if limit == nil || limit.Sub(limit, num(row["amount"])).Sign() < 0 {
+			return fail(BindingMismatch, "a receipt payee exceeds its share")
+		}
+	}
+	return nil
 }
 
 func chargeable(rc *Record) *big.Int {
