@@ -290,6 +290,71 @@ func TestOfferPackLimits(t *testing.T) {
 	}
 }
 
+// The first action has room for just one complete offer. The second contact
+// should still see the offer before the lookup (MSH-036).
+func TestFirstOffersContinueBeforeLookup(t *testing.T) {
+	c := config(t, 1)
+	c.Offer = "place"
+	a := quietly(t, c).goes()
+	b, d := quietly(t, config(t, 2)).goes(), quietly(t, config(t, 3)).goes()
+	a.meets(t, b, d)
+	b.forget()
+	d.forget()
+	o := a.record("wwap.listing")
+	k := o.keys[0]
+	size := a.offerFor(o, b.peer(), nil).size
+	for turn := range 2 {
+		ctx, load := limitedTo(size)
+		load.meet = turn == 0
+		if a.publishKey(ctx, o, k, true) {
+			t.Fatal("expected the lookup to need another turn")
+		}
+		puts := len(b.bodies("put")) + len(d.bodies("put"))
+		finds := len(b.bodies("find")) + len(d.bodies("find"))
+		if puts != turn+1 || finds != 0 {
+			t.Fatalf("turn %d: %d offers, %d questions, %s", turn+1, puts, finds, sized(load))
+		}
+	}
+	if !k.holds(b, d) {
+		t.Fatal("expected a copy at each contact")
+	}
+	if !a.publishKey(t.Context(), o, k, true) {
+		t.Fatal("the lookup did not finish")
+	}
+	for _, peer := range []*still{b, d} {
+		if len(peer.bodies("put")) != 1 || len(peer.bodies("find")) != 1 {
+			t.Fatal("expected one offer and one lookup per contact")
+		}
+	}
+}
+
+// When a turn resumes, only live contacts from the original set qualify.
+func TestFirstOffersRecheckContacts(t *testing.T) {
+	a := quietly(t, config(t, 1)).goes()
+	b, d := quietly(t, config(t, 2)).goes(), quietly(t, config(t, 3)).goes()
+	a.meets(t, b)
+	b.forget()
+	o := a.record("wwap.listing")
+	k := o.keys[0]
+	ctx, load := limitedTo(65536)
+	load.meet = true
+	load.add(65000) // not even the first offer fits
+	if a.publishKey(ctx, o, k, true) {
+		t.Fatal("expected an unfinished turn")
+	}
+	a.meets(t, d)
+	d.forget()
+	a.mu.Lock()
+	a.table.Get(b.self.ID).Answered = a.clock.Now().Add(-time.Hour)
+	a.mu.Unlock()
+	if !a.offerToMet(t.Context(), o, k, k.round) || len(k.round.first) != 0 {
+		t.Fatal("an expired contact held up the lookup")
+	}
+	if len(b.bodies("put"))+len(d.bodies("put")) != 0 {
+		t.Fatal("the first offer went to a stale contact or a later arrival")
+	}
+}
+
 // What an action moves, lookups included, stays within its limit, and the next turn goes on where it stopped (MSH-036).
 func TestAnActionStopsAtItsLimit(t *testing.T) {
 	t.Parallel()
