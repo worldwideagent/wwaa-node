@@ -159,6 +159,34 @@ func TestDraftFinishMatchesThePaymentToTheStoredAnswer(t *testing.T) {
 	}
 }
 
+func TestDraftZeroChargeNeedsTheAnswer(t *testing.T) {
+	e := draftInputs(t, "replies")
+	acceptance := "acceptance-kept-apart"
+	answer := maps.Clone(e.recs["answer-kept-apart-lower"].(M))
+	answer["extensions"] = M{"charge/1": []any{"0", "0"}}
+	receipt := maps.Clone(e.recs["receipt-by-keeper-lower"].(M))
+	receipt["charged"] = maps.Clone(receipt["charged"].(M))
+	receipt["charged"].(M)["amount"] = "0"
+	receipt["payees"] = []any{}
+	receipt["answer_digest"] = nil
+	accepted := maps.Clone(receipt)
+	accepted["answer_digest"] = draftDigest(answer, draftTestAlgorithm)
+	e.recs["zero"], e.recs["released"], e.recs["accepted"] = answer, receipt, accepted
+	finish := func(name string) M {
+		return M{"do": "finish", "state": "ready", "at": "2026-12-22T10:15:21Z", "of": acceptance, "newest": name}
+	}
+	c := M{"quotes": []any{"quote-kept-apart"}, "algorithms": []any{w.DigestName, draftTestAlgorithm},
+		"steps": []any{
+			M{"do": "accept", "at": "2026-12-22T10:00:30Z", "acceptance": acceptance},
+			M{"do": "store", "at": "2026-12-22T10:01:00Z", "of": acceptance, "answer": "zero"},
+			M{"do": "finish", "at": "2026-12-22T10:01:01Z", "of": acceptance, "state": "unknown"},
+			finish("released"), finish("accepted")}}
+	got := draftOperations(e, c).([]any)
+	if got[2].(M)["state"] != "unknown" || got[3].(M)["error"] != w.BindingMismatch || got[4].(M)["state"] != "ready" {
+		t.Fatalf("a release and an accepted answer have the same amounts: %v", got)
+	}
+}
+
 func TestDraftRecomputedReferenceMustMatch(t *testing.T) {
 	e := draftInputs(t, "operations")
 	close := maps.Clone(e.recs["close"].(M))
