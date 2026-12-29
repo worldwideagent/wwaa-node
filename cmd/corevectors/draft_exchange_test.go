@@ -9,6 +9,42 @@ import (
 	w "github.com/worldwideagent/wwaa-node/internal/wwap"
 )
 
+func TestDraftListConfirmsTheSameRevocation(t *testing.T) {
+	e := draftInputs(t, "lists")
+	list := maps.Clone(e.recs["open-list"].(M))
+	e.recs["page"] = list
+	c := M{"list": "page", "question": "open-10:02", "identity_sequence": "0", "revocations": []any{"revocation-at-10:01"}}
+	revoked := e.recs["revocation-at-10:01"].(M)
+	other := draftDigest(revoked, draftTestAlgorithm)
+	first := draftDigest(revoked, w.DigestName)
+	list["revocations"] = []any{other}
+	if got := draftLists(e, c).(M); got["error"] != w.UnsupportedSuite {
+		t.Fatalf("the test name was not enabled: %v", got)
+	}
+	c["algorithms"] = []any{w.DigestName, draftTestAlgorithm}
+	for _, test := range []struct {
+		names []any
+		want  M
+	}{
+		{[]any{other}, M{"change_applied": true, "ask_after": nil}},
+		{[]any{first, other}, M{"change_applied": true, "ask_after": nil}},
+		{[]any{draftDigest(e.recs["revocation"].(M), draftTestAlgorithm)}, M{"change_applied": false, "ask_after": nil}},
+		{[]any{draftTestAlgorithm + first[len(w.DigestName):]}, M{"change_applied": false, "ask_after": nil}},
+		{[]any{other, first}, M{"error": w.Malformed}},
+		{[]any{other, other}, M{"error": w.Malformed}},
+		{[]any{draftTestAlgorithm + ":123"}, M{"error": w.Malformed}},
+	} {
+		list["revocations"] = test.names
+		before := draftDigest(list, w.DigestName)
+		if got := draftLists(e, c); !reflect.DeepEqual(got, test.want) {
+			t.Errorf("revocations %v: got %v, want %v", test.names, got, test.want)
+		}
+		if draftDigest(e.recs["page"].(M), w.DigestName) != before {
+			t.Fatal("comparison changed the input page")
+		}
+	}
+}
+
 func TestDraftCorrectionKeepsItsOriginalName(t *testing.T) {
 	e := draftInputs(t, "set-aside")
 	paid := e.recs["receipt"].(M)
