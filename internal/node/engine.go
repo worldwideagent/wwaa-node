@@ -44,6 +44,10 @@ type listedItem struct {
 	Size int64
 }
 
+func (p *copyProgress) complete() bool {
+	return p != nil && p.Whole && p.Covers && p.Step == 0 && len(p.Missing) == 0
+}
+
 // copyOrder is the order of MSH-037. A question can ask for types, but not for
 // withdrawals alone, so these come with the node records and with the rest.
 var copyOrder = [...][]string{
@@ -835,6 +839,9 @@ func (n *Node) actCopy(ctx context.Context, from string) {
 		defer n.changed.Store(true) // include the last answer even if we saved during a request
 	}
 	state.Last = now
+	if n.cfg.Final && state.Step == 0 {
+		state.Whole = false
+	}
 	i := state.Step
 	if i < 0 || i > len(order) {
 		i = 0
@@ -863,8 +870,9 @@ func (n *Node) actCopy(ctx context.Context, from string) {
 		if i == len(order) {
 			n.mu.Lock()
 			end, state.Step = true, 0
-			if !notices && state.Whole && state.Covers {
+			if streams.complete() && (!n.cfg.Final || streams.Notices.complete()) {
 				n.covers.Copied(p.ID, region)
+				n.covers.Settle(n.clock.Now())
 			}
 			n.mu.Unlock()
 			break

@@ -979,17 +979,6 @@ type netStory struct {
 	own    OwnGuard
 	now    time.Time
 	named  int
-	whole  map[string]Region // the live contacts that answered covers true for a region while the node copied it
-}
-
-// covered tells whether a live contact answers covers true for a part, as node.whole does.
-func (s *netStory) covered(part Region) bool {
-	for _, r := range s.whole {
-		if r.Contains(part) {
-			return true
-		}
-	}
-	return false
 }
 
 func netRunSteps(t *testing.T, c netCase) any {
@@ -1260,7 +1249,7 @@ var netStepsOf = map[string]func(t *testing.T, s *netStory, step netCase) any{
 		for second := step.number(t, "begin"); second <= step.number(t, "end"); second += 900 {
 			s.now = netAt(second)
 			s.covers.Answered(s.now)
-			s.covers.Settle(s.now, s.covered)
+			s.covers.Settle(s.now)
 		}
 		return netAccepted
 	},
@@ -1268,16 +1257,13 @@ var netStepsOf = map[string]func(t *testing.T, s *netStory, step netCase) any{
 		node, part := step.text(t, "node"), *step.region(t, "region")
 		s.now = netAt(step.number(t, "at"))
 		if !step.has("covers") || step.boolean(t, "covers") {
-			if s.whole == nil {
-				s.whole = map[string]Region{}
-			}
-			s.whole[node] = part
+			s.covers.Source(node, part)
 			if !step.boolean(t, "more") {
 				s.covers.Copied(node, part)
 			}
 		}
 		s.covers.Answered(s.now)
-		s.covers.Settle(s.now, s.covered)
+		s.covers.Settle(s.now)
 		return netAccepted
 	},
 	"widened": func(t *testing.T, s *netStory, step netCase) any {
@@ -1293,7 +1279,8 @@ var netStepsOf = map[string]func(t *testing.T, s *netStory, step netCase) any{
 		return netAccepted
 	},
 	"contact-is-gone": func(t *testing.T, s *netStory, step netCase) any {
-		delete(s.whole, step.text(t, "node"))
+		node := step.text(t, "node")
+		s.covers.DropSources(func(id string) bool { return id == node })
 		return netAccepted
 	},
 	"own-record-seen": func(t *testing.T, s *netStory, step netCase) any {

@@ -14,9 +14,10 @@ const (
 
 // Part is a part of the own region that the node may not hold completely.
 type Part struct {
-	Region Region    `json:"region"`
-	Since  time.Time `json:"since"`
-	From   []string  `json:"from,omitempty"` // nodes from which it was copied completely
+	Region  Region    `json:"region"`
+	Since   time.Time `json:"since"`
+	From    []string  `json:"from,omitempty"`    // nodes from which it was copied completely
+	Copying []string  `json:"copying,omitempty"` // live sources that said they cover this part
 }
 
 // Covers knows for which parts of its region a node may answer with covers true
@@ -124,9 +125,30 @@ func (c *Covers) Answered(now time.Time) {
 	})
 }
 
-// Settle ends parts under the present MSH-037. covered tells whether a live
-// contact answers covers true for that part. Without Now it does nothing.
-func (c *Covers) Settle(now time.Time, covered func(Region) bool) {
+// Source keeps a live contact's offer for the region asked about. A reply
+// can create a copying obligation at the instant a wait would otherwise end.
+func (c *Covers) Source(node string, offered Region) {
+	if !c.Now {
+		return
+	}
+	for i := range c.Parts {
+		p := &c.Parts[i]
+		if offered.Contains(p.Region) && !slices.Contains(p.Copying, node) {
+			p.Copying = append(p.Copying, node)
+		}
+	}
+}
+
+// DropSources forgets sources that are no longer live. A finished copy still counts.
+func (c *Covers) DropSources(gone func(string) bool) {
+	for i := range c.Parts {
+		p := &c.Parts[i]
+		p.Copying = slices.DeleteFunc(p.Copying, gone)
+	}
+}
+
+// Settle ends parts under the present MSH-037. Without Now it does nothing.
+func (c *Covers) Settle(now time.Time) {
 	if !c.Now {
 		return
 	}
@@ -142,10 +164,7 @@ func (c *Covers) Settle(now time.Time, covered func(Region) bool) {
 		if now.Sub(since) < coversAfter {
 			return false
 		}
-		if len(p.From) > 0 {
-			return true // one complete copy from a contact that answered covers true
-		}
-		return covered == nil || !covered(p.Region)
+		return len(p.From) > 0 || len(p.Copying) == 0
 	})
 }
 
@@ -180,9 +199,10 @@ func (c *Covers) Copied(node string, region Region) {
 			parts = p.from(node, parts, c.Now)
 		case p.Region.Contains(region) && len(c.Parts)+region.Bits-p.Region.Bits <= partsMax:
 			for i := p.Region.Bits; i < region.Bits; i++ { // the pieces that were not copied
-				parts = append(parts, Part{region.Neighbour(i), p.Since, slices.Clone(p.From)})
+				parts = append(parts, Part{region.Neighbour(i), p.Since, slices.Clone(p.From), slices.Clone(p.Copying)})
 			}
-			parts = Part{region, p.Since, p.From}.from(node, parts, c.Now)
+			p.Region = region
+			parts = p.from(node, parts, c.Now)
 		default:
 			parts = append(parts, p)
 		}

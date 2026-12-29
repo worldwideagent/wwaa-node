@@ -33,17 +33,18 @@ func TestNowMSH037(t *testing.T) {
 		c := NewCovers(&own, now)
 		c.Now = true
 		c.Answered(now)
+		c.Source("n1", own)
 		c.Copied("n1", own)
 		c.Copied("n2", own)
 		c.Copied("n3", own)
-		c.Settle(now.Add(10*time.Minute), func(Region) bool { return true })
+		c.Settle(now.Add(10 * time.Minute))
 		if c.Covers(&own, now.Add(10*time.Minute)) {
 			t.Fatal("covers became true before 24 hours")
 		}
 		for m := 15; m <= 24*60; m += 15 {
 			c.Answered(now.Add(time.Duration(m) * time.Minute))
 		}
-		c.Settle(now.Add(24*time.Hour), func(Region) bool { return true })
+		c.Settle(now.Add(24 * time.Hour))
 		if !c.Covers(&own, now.Add(24*time.Hour)) {
 			t.Fatal("covers stayed false after 24 hours and a complete copy")
 		}
@@ -55,11 +56,13 @@ func TestNowMSH037(t *testing.T) {
 		for m := 0; m <= 24*60; m += 15 {
 			c.Answered(now.Add(time.Duration(m) * time.Minute))
 		}
-		c.Settle(now.Add(24*time.Hour), func(Region) bool { return true })
+		c.Source("n1", own)
+		c.Settle(now.Add(24 * time.Hour))
 		if c.Covers(&own, now.Add(24*time.Hour)) {
 			t.Fatal("covers became true while a live contact covers and nothing was copied")
 		}
-		c.Settle(now.Add(24*time.Hour), func(Region) bool { return false })
+		c.DropSources(func(id string) bool { return id == "n1" })
+		c.Settle(now.Add(24 * time.Hour))
 		if !c.Covers(&own, now.Add(24*time.Hour)) {
 			t.Fatal("covers stayed false when no live contact covers")
 		}
@@ -71,7 +74,7 @@ func TestNowMSH037(t *testing.T) {
 		for m := 0; m <= 24*60; m += 15 {
 			c.Answered(now.Add(time.Duration(m) * time.Minute))
 		}
-		c.Settle(now.Add(24*time.Hour), func(Region) bool { return false })
+		c.Settle(now.Add(24 * time.Hour))
 		c.SetStoreFull(true, now.Add(25*time.Hour))
 		if c.Covers(&own, now.Add(25*time.Hour)) {
 			t.Fatal("covers stayed true when the store became full")
@@ -81,12 +84,12 @@ func TestNowMSH037(t *testing.T) {
 			c.Answered(now.Add(26*time.Hour + time.Duration(m)*time.Minute))
 		}
 		at := now.Add(49*time.Hour + 45*time.Minute)
-		c.Settle(at, func(Region) bool { return false })
+		c.Settle(at)
 		if c.Covers(&own, at) {
 			t.Fatal("covers became true before 24 hours of room")
 		}
 		c.Answered(now.Add(50 * time.Hour))
-		c.Settle(now.Add(50*time.Hour), func(Region) bool { return false })
+		c.Settle(now.Add(50 * time.Hour))
 		if !c.Covers(&own, now.Add(50*time.Hour)) {
 			t.Fatal("covers stayed false after 24 hours with room")
 		}
