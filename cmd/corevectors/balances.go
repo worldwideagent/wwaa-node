@@ -171,8 +171,13 @@ func (a *balanceAccount) takeBack(paper M) string {
 	if p == nil {
 		return w.BindingMismatch
 	}
+	// Arrival advances the balance. The paper's signed time decides who bears the loss.
+	issued := a.now
+	if _, ok := paper["issued_at"]; ok {
+		issued = balanceTime(paper, "issued_at")
+	}
 	a.returns[name] = paper
-	if !p.reversible(a.now) {
+	if !p.reversible(issued) {
 		a.lost.Add(a.lost, due)
 		return ""
 	}
