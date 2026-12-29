@@ -708,6 +708,32 @@ func TestTopicListingRevisions(t *testing.T) {
 	check(back, back, first)
 	check(nil, moved, back)
 	check(other, first, other, gone)
+
+	// The goal counts distinct results supplied by peers. Seeing the
+	// same listing at every peer cannot satisfy a request for 64.
+	list := topicListings{}
+	list.add(first, "own store", now)
+	count := 0
+	for i := range 64 {
+		count += list.heard(topic, first, "peer", now)
+		if count != 1 {
+			t.Fatalf("%d copies of one listing counted as %d", i+1, count)
+		}
+	}
+	for i, step := range []struct {
+		record *wwap.Record
+		want   int
+	}{{other, 2}, {twin, 1}, {gone, 1}, {first, 1}, {back, 2}, {back, 2}, {moved, 1}} {
+		count += list.heard(topic, step.record, "peer", now)
+		if count != step.want {
+			t.Fatalf("step %d: counted %d, want %d", i, count, step.want)
+		}
+	}
+	newer := topicListings{}
+	newer.add(back, "own store", now)
+	if newer.heard(topic, first, "peer", now) != 0 || newer.heard(topic, back, "peer", now) != 1 {
+		t.Fatal("a stale answer counted a listing only held locally")
+	}
 }
 
 // Deliver the withdrawal after FindTopic takes its local snapshot but before

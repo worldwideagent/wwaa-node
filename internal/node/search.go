@@ -31,8 +31,8 @@ func (n *Node) lookingFor(key mesh.Key, types []string, goal mesh.Goal, bytes in
 	return &looking{l: n.table.Lookup(target, goal), target: target, types: types, goal: goal, bytes: bytes, asked: map[string]bool{}, waiting: map[string]bool{}}
 }
 
-// visit sees every answer first and gives the best revision and the number of new listings in it. enough ends the
-// lookup early.
+// visit gives the best revision and the change in the number of listings after this answer.
+// enough ends the lookup early.
 type visit func(p mesh.Peer, a *answer) (best uint64, found int, enough bool)
 
 // lookup runs MSH-033 for one key from its begin to its end.

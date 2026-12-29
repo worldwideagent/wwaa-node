@@ -17,7 +17,8 @@ type Answer struct {
 	Evidence map[string]any // of the records and of the answer, as it came
 	Covers   bool
 	Near     []Peer
-	Missing  []string // names of the items without a good record in `with`
+	Missing  []string         // names of the items without a good record in `with`
+	Unsent   []map[string]any // items beyond the last record in `with` (MSH-022)
 }
 
 // CheckAnswer checks the reply to a question that this node sent to `asked`
@@ -60,13 +61,46 @@ func CheckAnswer(q *wwap.Record, asked string, body map[string]any, h *Holder, n
 			a.Records = append(a.Records, r)
 		}
 	}
-	for _, x := range f.Arr("items") {
-		if name := x.(map[string]any)["name"].(string); !good[name] {
+	for i, x := range f.Arr("items") {
+		item := x.(map[string]any)
+		if i >= len(body["with"].([]any)) {
+			a.Unsent = append(a.Unsent, item)
+		}
+		if name := item["name"].(string); !good[name] {
 			good[name] = true
 			a.Missing = append(a.Missing, name)
 		}
 	}
 	return a, nil
+}
+
+// CheckRetrieved applies the inline checks to a record fetched by name.
+// Like CheckAnswer it uses the holder's evidence without storing the record.
+func CheckRetrieved(r *wwap.Record, item map[string]any, region Region, evidence map[string]any, h *Holder, now time.Time) (*wwap.Record, error) {
+	return h.newBatch(evidence, now).listed(r.Obj, []any{item}, 0, &wanted{region: &region})
+}
+
+// EvidenceOf collects the records of one signer from a reply to an
+// evidence lookup. An identity can occur both as an item and as evidence.
+func (a *Answer) EvidenceOf(id string) map[string]any {
+	out, seen := newEvidence(), map[string]bool{}
+	for _, key := range evidenceOrder {
+		list, _ := a.Evidence[key].([]any)
+		for _, x := range list {
+			m := x.(map[string]any)
+			if identityIn(m) == id {
+				name, _ := wwap.RecordDigest(m)
+				out[key] = append(out[key].([]any), x)
+				seen[name] = true
+			}
+		}
+	}
+	for _, r := range a.Records {
+		if key := evidenceList[r.Type]; key != "" && issuerOf(r) == id && !seen[r.Digest()] {
+			out[key] = append(out[key].([]any), r.Obj)
+		}
+	}
+	return out
 }
 
 // fits compares the members of an answer with the question.

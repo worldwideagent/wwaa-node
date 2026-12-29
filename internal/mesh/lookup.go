@@ -432,7 +432,8 @@ func (l *Lookup) Take(id string, covers bool, region *Region, near []Peer, best 
 // Answer records a checked answer. covers and near are those of the answer and
 // region is the region that the node declares, or nil when only the one is known
 // under which it was named. best is the highest verified revision for the slot in
-// this answer, or 0 for none, and found the number of new verified listings.
+// this answer, or 0 for none. found is the change in the number of verified
+// listings, which can decrease when an answer withdraws an earlier result.
 func (l *Lookup) Answer(id string, covers bool, region *Region, near []Peer, best uint64, found int) {
 	q := l.asked[id]
 	if q == nil || q.path.open != q { // an answer counts once
