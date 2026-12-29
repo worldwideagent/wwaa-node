@@ -85,11 +85,17 @@ func draftReplies(e env, c M) any {
 func continues(r *w.Record, before, supplied map[string]*w.Record) (string, error) {
 	previous := r.Str("previous")
 	wanted := new(big.Int).Sub(bi(r.Str("revision")), big.NewInt(1)).String()
-	if prev := supplied[previous]; prev != nil && (prev.Str("revision") != wanted || prev.Str("receipt_id") != r.Str("receipt_id")) {
-		return "", w.Refuse(w.BindingMismatch, "receipt revision does not follow its predecessor")
-	}
-	if prev := before[previous]; prev != nil {
-		return previous, w.CheckNextReceipt(prev, r)
+	if prev := supplied[previous]; prev != nil {
+		if prev.Str("revision") != wanted {
+			return "", w.Refuse(w.BindingMismatch, "receipt revision does not follow its predecessor")
+		}
+		// A refused correction can still contradict the receipt that names it.
+		if err := w.CheckNextReceipt(prev, r); err != nil {
+			return "", err
+		}
+		if before[previous] != nil {
+			return previous, nil
+		}
 	}
 	possible := ""
 	for name, prev := range before {
