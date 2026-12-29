@@ -344,6 +344,39 @@ func TestCarryRestart(t *testing.T) {
 	}
 }
 
+func TestMailboxAllowancesAfterRestart(t *testing.T) {
+	a, b := carryID(1), carryID(2)
+	m := NewMailbox(1 << 20)
+	m.Serve(a)
+	m.Serve(b)
+	first := carrySealed(t, a, 1)
+	if r := m.Offer(first, "g", carryNow); r.Status != "kept" {
+		t.Fatal(r)
+	}
+	m.ServeWithSpace(a, 0)
+	saved, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var again Mailbox
+	if err := json.Unmarshal(saved, &again); err != nil {
+		t.Fatal(err)
+	}
+	again.Serve(a)
+	if r := again.Offer(first, "g", carryNow); r.Status != "known" {
+		t.Fatalf("lost existing parcel: %+v", r)
+	}
+	if r := again.Offer(carrySealed(t, a, 2), "h", carryNow); r.Code == nil || *r.Code != wwap.Busy {
+		t.Fatalf("explicit zero allowance: %+v", r)
+	}
+	if r := again.Offer(carrySealed(t, b, 2), "g", carryNow); r.Status != "kept" {
+		t.Fatalf("default allowance: %+v", r)
+	}
+	if waiting, _, _ := again.Ask(OfKey(KeyOf("to", a)), a, 0, carryNow); len(waiting) != 1 {
+		t.Fatal("lowering an allowance removed a waiting parcel")
+	}
+}
+
 func TestCarryNesting(t *testing.T) { // WIR-001, WIR-047
 	for levels, want := range map[int]string{64: "", 65: wwap.Malformed} {
 		p := carrySealed(t, carryID(1), 1)
