@@ -59,6 +59,36 @@ A request to sign a record again needs its original digest in the history.
 The test does not demonstrate durable storage, two implementations
 exchanging live messages or independent review of the standard.
 
+## Ask a private directory from another implementation
+
+The ordinary tests include `TestDirectoryByIssuer`. To ask the same
+directory over HTTPS from a second implementation, run the following in
+an empty test environment on the same machine.
+
+```sh
+lab=$(mktemp -d)
+go test -c -o "$lab/directory.test" ./internal/node
+WWAA_TEST_DIRECTORY=1 "$lab/directory.test" -test.run '^TestDirectoryListener$' -test.timeout 10m
+```
+
+Read the first line of stdout, excluding its line ending, as a card.
+Keep stdin open. The listener uses a fresh private mesh, temporary keys
+and store, and an address on 127.0.0.1. It serves the normal mesh
+endpoints. It does not join other nodes.
+
+1. Prove the contact and check the signed node record for the directory
+   role. It has no ordinary region.
+2. Ask for `wwap.listing` at the full `id` key of the directory. Check
+   the signature and issuer of the listing named `policy`. Its summary
+   reads “No discretionary refusals. No refusal lists.” The directory
+   covers a listing question even here. Include `wwap.node` in the types
+   and the answer no longer claims coverage.
+3. Offer a test listing and its evidence with `put`. Ask by topic, then
+   repeat with a withdrawal. Sending the old listing again should give
+   `NOT_CURRENT`. Observe the wait in a `BUSY` reply before asking again.
+
+Close stdin to stop the test. No installed node, keys or roles change.
+
 ## Repeat the withdrawal test on three hosts
 
 The optional `TestSeparateHosts` uses the node's lab configuration and
