@@ -525,23 +525,28 @@ func (n *Node) name(id string) string {
 	return ""
 }
 
-// whole tells whether a live contact said that it has all of a region (MSH-037).
-func (n *Node) whole(r mesh.Region, now time.Time) bool {
-	return slices.ContainsFunc(n.table.Live(now), func(c *mesh.Contact) bool {
-		s := n.copies[c.ID]
-		return s != nil && s.Covers && c.Region != nil && c.Region.Contains(r)
-	})
-}
-
 // up records that a contact answered, and writes link_up when it was not up.
 func (n *Node) up(id string) {
+	n.upFrom(id, nil)
+}
+
+func (n *Node) upFrom(id string, offered *mesh.Region) {
 	n.mu.Lock()
 	now := n.clock.Now()
 	n.table.Answered(id, now)
 	n.outside.answered(id, now)
-	n.covers.Answered(now)
-	n.covers.Settle(now, func(r mesh.Region) bool { return n.whole(r, now) })
 	c, i := n.table.Get(id), n.info[id]
+	if c != nil {
+		n.covers.Answered(now)
+		if offered != nil {
+			n.covers.Source(id, *offered)
+		}
+		n.covers.DropSources(func(source string) bool {
+			peer := n.table.Get(source)
+			return peer == nil || !peer.Live(now)
+		})
+		n.covers.Settle(now)
+	}
 	event := c != nil && i != nil && !i.Up
 	var said obj // built under mu, because the next answer changes both
 	if event {

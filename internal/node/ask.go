@@ -458,7 +458,11 @@ func (n *Node) askNow(ctx context.Context, p mesh.Peer, q question) (*answer, er
 		got, err = n.askAt(ctx, a, pins, p.ID, q, false)
 		if err == nil {
 			n.replied(att, p.ID, pins, got.Found)
-			n.up(p.ID)
+			var offered *mesh.Region
+			if got.Covers && !(len(q.types) == 1 && q.types[0] == "wwap.listing") {
+				offered = q.region
+			}
+			n.upFrom(p.ID, offered)
 			n.learn(p.ID, got, len(pins) > 0 || len(got.Found.Arr("signatures")) > 0)
 			return got, nil
 		}
