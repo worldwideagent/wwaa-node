@@ -44,6 +44,40 @@ func TestDraftRestoreKeepsAnIndependentSnapshot(t *testing.T) {
 	}
 }
 
+func TestDraftQuoteMustFollowRestore(t *testing.T) {
+	e := draftInputs(t, "operations")
+	// Both new quotes were issued at 10:02:00. The first decision is older.
+	for _, when := range []string{"10:01:59", "10:02:00", "10:02:01"} {
+		t.Run(when, func(t *testing.T) {
+			accept := func(name, at string) M {
+				return M{"do": "accept", "acceptance": name, "at": "2026-12-22T" + at + "Z"}
+			}
+			c := M{"quotes": []any{"quote", "quote-new-free", "quote-new"}, "balance": "10000000", "steps": []any{
+				accept("acceptance", "10:00:30"),
+				M{"do": "restore", "keep": []any{}, "at": "2026-12-22T" + when + "Z"},
+				accept("acceptance-new-free", "10:02:23"), accept("acceptance-new", "10:02:24"),
+				M{"do": "rebuild", "at": "2026-12-22T10:02:25Z"},
+				accept("acceptance-new", "10:02:26"), accept("acceptance", "10:02:27"),
+			}}
+			got := draftOperations(e, c).([]any)
+			if got[0].(M)["state"] != "accepted" || got[6].(M)["state"] != "accepted" {
+				t.Fatalf("a recovered decision must still be available: %v", got)
+			}
+			if when == "10:01:59" {
+				if got[2].(M)["state"] != "accepted" || got[3].(M)["error"] != w.Busy || got[5].(M)["state"] != "accepted" {
+					t.Fatalf("only the new paid quote must wait for the rebuild: %v", got)
+				}
+				return
+			}
+			for _, i := range []int{2, 3, 5} {
+				if got[i].(M)["error"] != w.QuoteExpired {
+					t.Errorf("step %d with a quote at or before restore: %v", i, got[i])
+				}
+			}
+		})
+	}
+}
+
 func TestDraftStoredBeforeDeadlineDoesNotChargeTwice(t *testing.T) {
 	e := draftInputs(t, "operations")
 	got := operationTrial(e,
