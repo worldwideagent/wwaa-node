@@ -259,6 +259,59 @@ func TestOfferPack(t *testing.T) {
 	}
 }
 
+// An operator can publish a signed listing for an offline seller. The
+// publishing node still includes its own covered records (MSH-035).
+func TestOfferPackWithAnotherIssuer(t *testing.T) {
+	c := config(t, 1)
+	c.Offer = "place,pack"
+	a := quietly(t, c).goes()
+	b := quietly(t, config(t, 2)).goes()
+	seller := quietly(t, config(t, 3)).goes()
+	listing := seller.own("wwap.listing")
+	body, err := wwap.Canonical(obj{"record": listing.Obj, "evidence": seller.self.EvidenceSnapshot()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.PutBytes(body); err != nil {
+		t.Fatal(err)
+	}
+	imported := a.records[len(a.records)-1]
+	if !imported.foreign || imported.rec.Digest() != listing.Digest() {
+		t.Fatal("the signed listing was not scheduled")
+	}
+	imported.done = true // as in quietly, publish only when the test asks
+	a.meets(t, b)
+	b.forget()
+	// Leave just the node record eligible. A refusal of the local
+	// listing applies even when it would travel with another issuer.
+	a.record("wwap.listing").notWanted = map[string]time.Time{b.self.ID: a.clock.Now()}
+	local := a.record("wwap.node")
+	one := a.offerFor(imported, b.peer(), newLoad(1))
+	if len(one.records) != 1 || len(one.evidence["identity_records"].([]any)) != 1 {
+		t.Fatal("no room for another record or its evidence")
+	}
+	both := a.offerFor(imported, b.peer(), nil)
+	want := int64(sizeOf(listing.Obj) + sizeOf(local.rec.Obj) + sizeOf(both.evidence) + 100 + 2*resultSize)
+	if len(both.records) != 2 || both.size != want || len(a.offerFor(imported, b.peer(), newLoad(want-1)).records) != 1 {
+		t.Fatalf("got %d records and %d bytes, want two in %d bytes", len(both.records), both.size, want)
+	}
+	ctx, load := limitedTo(262144)
+	offer := a.offerFor(imported, b.peer(), newLoad(want))
+	offer.key = imported.keys[0]
+	if _, kept := a.put(ctx, b.peer(), offer); !kept {
+		t.Fatalf("listing not kept, records %d, puts %d", len(offer.records), len(b.bodies("put")))
+	}
+	puts := b.bodies("put")
+	if len(puts) != 1 || !b.has(listing.Digest()) || !b.has(local.rec.Digest()) ||
+		!imported.keys[0].known[b.self.ID] || !local.keys[0].known[b.self.ID] {
+		t.Fatalf("puts %d, listing %v, node %v", len(puts), b.has(listing.Digest()), b.has(local.rec.Digest()))
+	}
+	if body := puts[0]; len(body["evidence"].(obj)["identity_records"].([]any)) != 2 ||
+		body["records"].([]any)[0].(obj)["issuer"] != seller.self.ID || load.bytes.Load() > 262144 {
+		t.Fatal("the original issuer, both signers' evidence and the transfer limit must be preserved")
+	}
+}
+
 // An offer stays within 16 records and within what the action may still move.
 func TestOfferPackLimits(t *testing.T) {
 	t.Parallel()

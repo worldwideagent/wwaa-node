@@ -623,7 +623,11 @@ func (n *Node) publish(ctx context.Context, o *own, k *ownKey) (copies int) {
 // evidenceFor gives what others need to check the signatures of a record. For an own record that includes the earlier
 // working keys, because a record can be older than the present one.
 func (n *Node) evidenceFor(r *wwap.Record) obj {
-	if signer := cmp.Or(r.Str("issuer"), r.Str("identity"), wwap.SignerOf(r)); signer != "" {
+	return n.signerEvidence(cmp.Or(r.Str("issuer"), r.Str("identity"), wwap.SignerOf(r)))
+}
+
+func (n *Node) signerEvidence(signer string) obj {
+	if signer != "" {
 		var ev obj
 		if !foreign(n, "evidence/store", "store", nil, true, func() { ev = n.hold.EvidenceFor(signer) }) && ev != nil {
 			return ev
@@ -636,27 +640,39 @@ func (n *Node) evidenceFor(r *wwap.Record) obj {
 
 // offer is the body of one put.
 type offer struct {
-	size    int64 // of the question and the answer
-	one     int   // the largest record with its evidence
-	records []*own
-	key     *ownKey // the key of the lookup, for the first record
+	size     int64 // of the question and the answer
+	one      int   // the largest record with its evidence
+	records  []*own
+	evidence obj     // the same evidence that was counted against the action
+	key      *ownKey // the key of the lookup, for the first record
 }
 
-// offerFor puts one own record into an offer. With -offer place,pack the other own records go with it, as far as the
+// offerFor puts one record into an offer. With -offer place,pack the other own records go with it, as far as the
 // node may list them and does not have them yet, and as far as MSH-021 and the limit of the action allow.
 func (n *Node) offerFor(o *own, p mesh.Peer, load *load) *offer {
 	if unlistedNode(o.rec) { // MSH-008: the record is not offered
 		return &offer{}
 	}
-	evidence, first := sizeOf(n.evidenceFor(o.rec)), sizeOf(o.rec.Obj)
-	f, records := &offer{records: []*own{o}, one: evidence + first, size: int64(evidence + first + 100 + resultSize)}, first
+	ev := n.evidenceFor(o.rec)
+	evidence, first := sizeOf(ev), sizeOf(o.rec.Obj)
+	f, records := &offer{records: []*own{o}, evidence: ev, one: evidence + first, size: int64(evidence + first + 100 + resultSize)}, first
+	// A listing handed to the operator and the publisher's own records
+	// have different signers. Count the extra evidence once, and send it
+	// only if at least one of the publisher's records also fits (MSH-035).
+	packed, extra := ev, 0
+	if n.rules.pack && o.foreign {
+		ownEv := n.signerEvidence(n.self.ID)
+		packed = joinedEvidence(ev, ownEv)
+		extra = sizeOf(packed) - evidence
+		evidence = sizeOf(ownEv)
+	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	now := n.clock.Now()
 	if mesh.RefusalWait(o.notWanted[p.ID], now) {
 		return &offer{}
 	}
-	if !n.rules.pack || o.foreign {
+	if !n.rules.pack {
 		return f
 	}
 	for _, x := range n.records {
@@ -664,10 +680,12 @@ func (n *Node) offerFor(o *own, p mesh.Peer, load *load) *offer {
 			continue
 		}
 		more := sizeOf(x.rec.Obj)
-		if len(f.records) == wwap.MaxPutObjects || records+more > wwap.MaxPutBytes || f.size+int64(more+resultSize) > min(load.left(), wwap.MaxMessageBytes) {
+		cost := int64(more + resultSize + extra)
+		if len(f.records) == wwap.MaxPutObjects || records+more > wwap.MaxPutBytes || f.size+cost > min(load.left(), wwap.MaxMessageBytes) {
 			continue
 		}
-		f.records, f.size, records = append(f.records, x), f.size+int64(more+resultSize), records+more
+		f.records, f.size, records = append(f.records, x), f.size+cost, records+more
+		f.evidence, extra = packed, 0
 		f.one = max(f.one, evidence+more)
 	}
 	return f
@@ -690,7 +708,10 @@ func (n *Node) put(ctx context.Context, p mesh.Peer, f *offer) (group string, ke
 		return "", false
 	}
 	n.count.Puts.Add(1)
-	put, list := mesh.Put{Evidence: n.evidenceFor(f.records[0].rec)}, make([]any, 0, len(f.records))
+	put, list := mesh.Put{Evidence: f.evidence}, make([]any, 0, len(f.records))
+	if put.Evidence == nil {
+		put.Evidence = n.evidenceFor(f.records[0].rec)
+	}
 	for _, o := range f.records {
 		put.Records, list = append(put.Records, o.rec.Obj), append(list, o.rec.Obj)
 	}
