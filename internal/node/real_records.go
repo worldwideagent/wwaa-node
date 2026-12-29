@@ -18,12 +18,13 @@ import (
 type topicListings map[string]*topicListing
 
 type topicListing struct {
-	mark   mesh.Mark
-	record *wwap.Record
-	from   string
+	mark    mesh.Mark
+	record  *wwap.Record
+	from    string
+	counted bool // A peer supplied the current result (MSH-033).
 }
 
-func (list topicListings) add(r *wwap.Record, from string, now time.Time) {
+func (list topicListings) add(r *wwap.Record, from string, now time.Time) *topicListing {
 	slot := mesh.SlotOf(r)
 	item := list[slot]
 	if item == nil {
@@ -35,6 +36,28 @@ func (list topicListings) add(r *wwap.Record, from string, now time.Time) {
 		item.record, item.from = r, from
 	}
 	item.mark.Take(revision, r.Digest(), r.Time("issued_at"), now)
+	return item
+}
+
+func (item *topicListing) matches(topic string, now time.Time) bool {
+	r := item.record
+	return !item.mark.Contradicted() && r.Obj["withdrawn"] != true &&
+		slices.Contains(r.Arr("topics"), any(topic)) && mesh.CheckPeriod(r, now) == nil
+}
+
+// Count a listing only once across peers. A withdrawal, a move to another
+// topic or a contradiction can remove an earlier result during the search.
+func (list topicListings) heard(topic string, r *wwap.Record, from string, now time.Time) int {
+	item := list.add(r, from, now)
+	active := item.matches(topic, now)
+	if active == item.counted || (active && item.record.Digest() != r.Digest()) {
+		return 0
+	}
+	item.counted = active
+	if active {
+		return 1
+	}
+	return -1
 }
 
 // Check the holder again under one lock. A new mark can arrive during the lookup.
@@ -45,7 +68,7 @@ func (n *Node) topicItems(list topicListings, topic string) []any {
 	items := []any{}
 	for slot, item := range list {
 		r := item.record
-		if item.mark.Contradicted() || r.Obj["withdrawn"] == true || !slices.Contains(r.Arr("topics"), any(topic)) || mesh.CheckPeriod(r, now) != nil {
+		if !item.matches(topic, now) {
 			continue
 		}
 		mark := n.hold.MarkOf(slot, now)
@@ -106,6 +129,81 @@ func (n *Node) updateKnownListings(a *answer) bool {
 	return true
 }
 
+// A find reply can name more listings than it can carry (MSH-022).
+type listedTopicItem struct {
+	peer mesh.Peer
+	page *answer
+	item obj
+}
+
+// Fetch from the holder that named the listing. If its signing evidence
+// did not come with the page, ask that same holder under the issuer's key.
+func (n *Node) readListing(ctx context.Context, target mesh.Region, x listedTopicItem) *answer {
+	name := x.item["name"].(string)
+	raw, err := n.get(ctx, x.peer, name)
+	if err != nil {
+		return nil
+	}
+	from := group(x.page.used, x.page.ip)
+	r, err := foreignRecord(n, "listing/get", from, raw, "wwap.listing")
+	if err != nil || r.Digest() != name || mesh.CheckPeriod(r, n.clock.Now()) != nil {
+		return nil
+	}
+	region := shortened(target, x.peer.Region)
+	check := func(ev obj) (*answer, bool) {
+		var good *wwap.Record
+		var err error
+		if foreign(n, "listing/check", from, raw, true, func() {
+			good, err = mesh.CheckRetrieved(r, x.item, region, ev, n.hold, n.clock.Now())
+		}) || err != nil {
+			return nil, false
+		}
+		if good == nil {
+			return nil, true
+		}
+		a := &mesh.Answer{Records: []*wwap.Record{good}, Evidence: ev}
+		return &answer{a, x.page.used, x.page.reply}, false
+	}
+	if got, retry := check(x.page.Evidence); !retry {
+		return got
+	}
+	id := r.Str("issuer")
+	where := shortened(mesh.OfKey(mesh.KeyOf("id", id)), x.peer.Region)
+	ev, err := n.ask(ctx, x.peer, question{region: &where, types: []string{"wwap.delegation", "wwap.identity", "wwap.revocation"}, limit: 64, bytes: 262144})
+	if err != nil {
+		return nil
+	}
+	got, _ := check(ev.EvidenceOf(id))
+	return got
+}
+
+// A later answer can supply the record inline. A name still outstanding
+// can be a withdrawal even when the lookup has reached its goal. Follow
+// at most one more page of names, trying another holder after a miss.
+func (n *Node) readTopicItems(ctx context.Context, key mesh.Key, pending []listedTopicItem, seen map[string]bool, take func(mesh.Peer, *answer) int) bool {
+	tried := map[[2]string]bool{}
+	for _, x := range pending {
+		name := x.item["name"].(string)
+		pair := [2]string{x.peer.ID, name}
+		if seen[name] || tried[pair] {
+			continue
+		}
+		if len(tried) == 64 || ctx.Err() != nil {
+			return false
+		}
+		tried[pair] = true
+		if a := n.readListing(ctx, mesh.OfKey(key), x); a != nil {
+			take(x.peer, a)
+		}
+	}
+	for pair := range tried {
+		if !seen[pair[1]] {
+			return false
+		}
+	}
+	return true
+}
+
 // FindTopic returns verified listings as of the lookup and its coverage (MSH-033, MSH-034).
 func (n *Node) FindTopic(ctx context.Context, topic string) (obj, error) {
 	done, ok := n.enterTask()
@@ -117,29 +215,37 @@ func (n *Node) FindTopic(ctx context.Context, topic string) (obj, error) {
 		return nil, fmt.Errorf("the topic is invalid; use slash-separated names such as /example/demo: %w", err)
 	}
 	list := topicListings{}
+	seen := map[string]bool{}
 	key := mesh.KeyOf("topic", topic)
 	local, _ := n.localAnswer(key, []string{"wwap.listing"})
 	for _, r := range local {
 		list.add(r, "own store", n.clock.Now())
+		seen[r.Digest()] = true
 	}
-	saved := true
+	saved, unread := true, false
 	var lookup *mesh.Lookup
 	if n.running.Load() {
-		lookup = n.lookup(ctx, key, []string{"wwap.listing"}, mesh.Goal{Wanted: 64}, func(p mesh.Peer, a *answer) (uint64, int, bool) {
+		var pending []listedTopicItem
+		take := func(p mesh.Peer, a *answer) int {
 			if !n.updateKnownListings(a) {
 				saved = false
 			}
 			found := 0
 			for _, r := range a.Records {
 				if r.Type == "wwap.listing" {
-					list.add(r, p.ID, n.clock.Now())
-					if r.Obj["withdrawn"] != true && slices.Contains(r.Arr("topics"), any(topic)) {
-						found++
-					}
+					seen[r.Digest()] = true
+					found += list.heard(topic, r, p.ID, n.clock.Now())
 				}
 			}
-			return 0, found, false
+			return found
+		}
+		lookup = n.lookup(ctx, key, []string{"wwap.listing"}, mesh.Goal{Wanted: 64}, func(p mesh.Peer, a *answer) (uint64, int, bool) {
+			for _, item := range a.Unsent {
+				pending = append(pending, listedTopicItem{p, a, item})
+			}
+			return 0, take(p, a), false
 		})
+		unread = !n.readTopicItems(ctx, key, pending, seen, take)
 	}
 	items := n.topicItems(list, topic)
 	slices.SortFunc(items, func(a, b any) int { return cmp.Compare(a.(obj)["digest"].(string), b.(obj)["digest"].(string)) })
@@ -152,7 +258,7 @@ func (n *Node) FindTopic(ctx context.Context, topic string) (obj, error) {
 		_, groups, asked, any := lookup.Result()
 		localOnly = !any
 		out["nodes_asked"], out["address_groups"] = asked, groups
-		out["incomplete"] = lookup.End() == mesh.EndLimit || lookup.End() == "stopped"
+		out["incomplete"] = unread || lookup.End() == mesh.EndLimit || lookup.End() == "stopped"
 		if len(items) == 0 {
 			out["report"] = notFound(lookup)
 		}

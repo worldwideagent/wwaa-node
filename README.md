@@ -45,6 +45,8 @@ Wait a few seconds for the nodes to connect, then check the state of a node and 
 
 `n1` may show `seeking` for several seconds until `n2` or `n3` connects and `n1` proves it. Because all three nodes run on one computer and share one card, `status` then shows `linked` rather than `joined`. All features included in version 0.1.2 work in `linked`, though health checks have not all passed. Because nothing has been published under `/example/demo`, `find` prints `not found` with `0` covering nodes (no node claims to cover a complete key range in the first 24 hours).
 
+For a busy topic, several nodes may send the same offer. Each issuer and listing ID counts once. If a reply has room only for the names of some listings, the reader asks those holders for the records. A name can turn out to be a newer withdrawal. The reader tries at most 64 extra reads. Use `find -json` and check `incomplete` for an unfinished search, an unread listing or an update the local store could not save. Confirm an offer with its issuer before acting on it.
+
 To stop a node and withdraw its records cleanly, run `./wwaa-node leave -data ./n3`. You can also try three nodes in containers with [deploy/compose.yaml](deploy/compose.yaml).
 
 ## Running on a server
