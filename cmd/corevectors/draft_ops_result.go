@@ -70,11 +70,27 @@ func (x *draftSeller) readForSale(o *draftSale, name any, typ string) (*w.Record
 	return r, nil
 }
 
+func (x *draftSeller) answerForSale(o *draftSale, name string) (*w.Record, error) {
+	if name == "" {
+		return nil, nil
+	}
+	ans, err := x.readForSale(o, name, "wwap.answer")
+	if err != nil {
+		return nil, err
+	}
+	return ans, w.CheckAnswer(o.quote, o.acceptance, ans, nil)
+}
+
 // WIR-053. A restored provider waits for the latest receipt from the
 // external book before charging or returning money.
 func (x *draftSeller) progress(o *draftSale, st M) M {
 	if st["do"] == "store" {
 		if o.stored.IsZero() && (o.State == "accepted" || o.State == "unknown") {
+			name := s(st["answer"])
+			if _, err := x.answerForSale(o, name); err != nil {
+				return refused(err)
+			}
+			o.storedAnswer = name
 			o.stored = x.now
 		}
 		return draftState(o)
@@ -128,16 +144,13 @@ func (x *draftSeller) finishSale(o *draftSale, st M) M {
 	if err := w.CheckTransition(o.State, state); err != nil {
 		return refused(err)
 	}
-	var ans *w.Record
-	if st["answer"] != nil {
-		var err error
-		ans, err = x.readForSale(o, st["answer"], "wwap.answer")
-		if err != nil {
-			return refused(err)
-		}
-		if err = w.CheckAnswer(o.quote, o.acceptance, ans, nil); err != nil {
-			return refused(err)
-		}
+	name := s(st["answer"])
+	if name == "" && state == "ready" {
+		name = o.storedAnswer
+	}
+	ans, err := x.answerForSale(o, name)
+	if err != nil {
+		return refused(err)
 	}
 	res := result(o.quote, &o.Operation, state, ans, x.now)
 	if state == "ready" {
@@ -187,11 +200,11 @@ func (x *draftSeller) finishSale(o *draftSale, st M) M {
 	// An explicit answer and charge must agree before the provider
 	// reports ready (WIR-034). A matching total alone is insufficient.
 	rc := &w.Record{Obj: o.Receipt}
-	if state == "ready" && st["answer"] != nil && o.receipt != "" && rc.Map("charged")["amount"] != "0" {
+	if state == "ready" && name != "" && o.receipt != "" && rc.Map("charged")["amount"] != "0" {
 		// Compute the second name from the original signed answer, before
 		// readForSale translated the acceptance name for the local check.
 		if draftImplements(x.c, draftTestAlgorithm) &&
-			rc.Str("answer_digest") == draftDigest(x.e.recs[s(st["answer"])].(M), draftTestAlgorithm) {
+			rc.Str("answer_digest") == draftDigest(x.e.recs[name].(M), draftTestAlgorithm) {
 			rc.Obj = maps.Clone(rc.Obj)
 			rc.Obj["answer_digest"] = ans.Digest()
 		}

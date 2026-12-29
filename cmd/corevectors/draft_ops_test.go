@@ -141,6 +141,22 @@ func TestDraftFinishMatchesThePaymentToTheStoredAnswer(t *testing.T) {
 		got[3].(M)["state"] != "ready" || receipt["answer_digest"] != original {
 		t.Fatalf("receipt must pay the right answer and payees without rewriting the original: %v", got)
 	}
+	// The same receipt can arrive after the seller has already stored
+	// its answer and reported unknown. The caller supplies no second copy.
+	steps := c["steps"].([]any)
+	for _, step := range steps[1:] {
+		delete(step.(M), "answer")
+	}
+	store := func(which string) M {
+		return M{"do": "store", "of": acceptance, "answer": which, "at": "2026-12-22T10:01:00Z"}
+	}
+	c["steps"] = append([]any{steps[0], store("answer"), store(answer),
+		M{"do": "finish", "of": acceptance, "state": "unknown", "at": "2026-12-22T10:01:01Z"}}, steps[1:]...)
+	got = draftOperations(e, c).([]any)
+	if got[1].(M)["error"] != w.BindingMismatch || got[2].(M)["state"] != "accepted" || got[3].(M)["state"] != "unknown" ||
+		got[4].(M)["error"] != w.BindingMismatch || got[5].(M)["error"] != w.BindingMismatch || got[6].(M)["state"] != "ready" {
+		t.Fatalf("store, wait, verify receipts and finish: %v", got)
+	}
 }
 
 func TestDraftRecomputedReferenceMustMatch(t *testing.T) {
