@@ -18,6 +18,7 @@ type looking struct {
 	target         mesh.Region
 	types          []string
 	goal           mesh.Goal
+	readNames      func() int      // remaining change in the count after any reads by name
 	bytes          int             // of records in each answer. 0 asks for names only
 	asked, waiting map[string]bool // waiting: named, usable and not asked
 	silent, hits   int
@@ -36,10 +37,11 @@ func (n *Node) lookingFor(key mesh.Key, types []string, goal mesh.Goal, bytes in
 type visit func(p mesh.Peer, a *answer) (best uint64, found int, enough bool)
 
 // lookup runs MSH-033 for one key from its begin to its end.
-func (n *Node) lookup(ctx context.Context, key mesh.Key, types []string, goal mesh.Goal, see visit) *mesh.Lookup {
+func (n *Node) lookup(ctx context.Context, key mesh.Key, types []string, goal mesh.Goal, readNames func() int, see visit) *mesh.Lookup {
 	n.mu.Lock()
 	k := n.lookingFor(key, types, goal, 262144)
 	n.mu.Unlock()
+	k.readNames = readNames
 	if !n.look(ctx, k, see) {
 		n.lookEnds(ctx, k, "stopped") // by the one who asked
 	}
@@ -85,6 +87,14 @@ func (n *Node) look(ctx context.Context, k *looking, see visit) (over bool) {
 			}
 		}
 		if !next && len(open) == 0 {
+			if room && k.readNames != nil {
+				change := k.readNames()
+				k.hits += change
+				k.l.AddListings(change)
+				if !k.l.Over() {
+					continue
+				}
+			}
 			if room {
 				n.lookEnds(ctx, k, k.l.End())
 			}
@@ -327,7 +337,7 @@ func (n *Node) searchNetwork(ctx context.Context, topic string, known map[string
 		ids[id] = true
 	}
 	if len(ids) == 0 {
-		last = n.lookup(ctx, mesh.KeyOf("topic", topic), []string{"wwap.listing"}, mesh.Goal{Wanted: 1}, func(_ mesh.Peer, a *answer) (uint64, int, bool) {
+		last = n.lookup(ctx, mesh.KeyOf("topic", topic), []string{"wwap.listing"}, mesh.Goal{Wanted: 1}, nil, func(_ mesh.Peer, a *answer) (uint64, int, bool) {
 			for _, r := range a.Records {
 				if r.Type == "wwap.listing" && r.Obj["withdrawn"] != true && slices.Contains(r.Arr("topics"), any(topic)) {
 					for _, id := range r.Arr("nodes") {
@@ -339,7 +349,7 @@ func (n *Node) searchNetwork(ctx context.Context, topic string, known map[string
 		})
 	}
 	for id := range ids {
-		last = n.lookup(ctx, mesh.KeyOf("id", id), []string{"wwap.node"}, mesh.Goal{Slot: true}, func(_ mesh.Peer, a *answer) (uint64, int, bool) {
+		last = n.lookup(ctx, mesh.KeyOf("id", id), []string{"wwap.node"}, mesh.Goal{Slot: true}, nil, func(_ mesh.Peer, a *answer) (uint64, int, bool) {
 			r := newest(a.Records, "wwap.node", id)
 			if r == nil {
 				return 0, 0, false

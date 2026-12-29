@@ -747,6 +747,11 @@ func TestWithdrawalDuringTopicLookup(t *testing.T) {
 	if result, err := n.FindTopic(t.Context(), topic); err != nil || len(result["items"].([]any)) != 1 {
 		t.Fatalf("original listing: %v, %v", result, err)
 	}
+	list := topicListings{}
+	local, _ := n.localAnswer(mesh.KeyOf("topic", topic), []string{"wwap.listing"})
+	if len(local) != 1 || list.heard(topic, local[0], "peer", n.clock.Now()) != 1 || n.lostListings(list, topic) != 0 {
+		t.Fatal("a matching copy at another node should count")
+	}
 	changed := false
 	foreignTestHook = func(place string, _ []byte) {
 		if place == "local/record" && !changed {
@@ -760,6 +765,9 @@ func TestWithdrawalDuringTopicLookup(t *testing.T) {
 	result, err := n.FindTopic(t.Context(), topic)
 	if !changed || err != nil || len(result["items"].([]any)) != 0 {
 		t.Fatalf("after withdrawal during search: %v, %v", result, err)
+	}
+	if n.lostListings(list, topic) != 1 || n.lostListings(list, topic) != 0 {
+		t.Fatal("the concurrent withdrawal should remove one result exactly once")
 	}
 }
 
