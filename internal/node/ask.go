@@ -157,11 +157,15 @@ func (n *Node) mayTry(ctx context.Context, a mesh.Address, id string, free bool)
 	}
 }
 
-// waitAttemptGate waits out the randomized delay after a network return (MSH-028).
+// Wait for the current deadline. Another network return can move it in either direction (MSH-028).
 func (n *Node) waitAttemptGate(ctx context.Context) error {
 	for {
 		n.mu.Lock()
 		wait := n.attemptAfter - n.clock.Forward()
+		if wait > 0 && n.attemptReset == nil {
+			n.attemptReset = make(chan struct{})
+		}
+		changed := n.attemptReset
 		n.mu.Unlock()
 		if wait <= 0 {
 			return nil
@@ -169,7 +173,8 @@ func (n *Node) waitAttemptGate(ctx context.Context) error {
 		t := time.NewTimer(n.clock.Real(wait))
 		select {
 		case <-t.C:
-			return nil
+		case <-changed:
+			t.Stop()
 		case <-ctx.Done():
 			t.Stop()
 			return ctx.Err()

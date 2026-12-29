@@ -170,9 +170,10 @@ func (n *Node) begin() {
 	defer close(n.begun)
 	if n.shouldBootWait() {
 		n.mu.Lock()
-		first := mesh.FirstAttemptWait(n.rnd)
+		wait := n.firstWaitLocked("machine")
 		n.mu.Unlock()
-		n.sleep(first)
+		n.log("first_wait", wait)
+		_ = n.waitAttemptGate(n.working)
 	}
 	close(n.ready)
 	if n.working.Err() != nil {
@@ -236,16 +237,6 @@ func (n *Node) hostKey(ip netip.Addr) string {
 		return mesh.HostSpan(ip)
 	}
 	return mesh.HostKey(ip)
-}
-
-func (n *Node) sleep(d time.Duration) {
-	if d <= 0 {
-		return
-	}
-	select {
-	case <-time.After(n.clock.Real(d)):
-	case <-n.working.Done():
-	}
 }
 
 // watch looks at the clocks (MSH-031), deletes what has ended and stores the state.

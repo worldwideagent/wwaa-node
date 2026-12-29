@@ -56,11 +56,28 @@ func (n *Node) watchNetwork(addresses func() string, every time.Duration) {
 func (n *Node) networkReturned() {
 	n.mu.Lock()
 	now := n.clock.Now()
-	if len(n.table.Live(now)) == 0 {
-		n.table.NetworkReturned(now)
-		n.attemptAfter = n.clock.Forward() + mesh.FirstAttemptWait(n.rnd)
+	if len(n.table.Live(now)) != 0 {
+		n.mu.Unlock()
+		return
 	}
+	n.table.NetworkReturned(now)
+	wait := n.firstWaitLocked("network")
 	n.mu.Unlock()
+	n.log("first_wait", wait)
+}
+
+// Draw once per return, however many callers are waiting. Report the chosen
+// wait separately from time spent on startup or scheduling the first request.
+func (n *Node) firstWaitLocked(reason string) obj {
+	start := n.clock.Forward()
+	delay := mesh.FirstAttemptWait(n.rnd)
+	n.attemptAfter = start + delay
+	if n.attemptReset != nil {
+		close(n.attemptReset)
+		n.attemptReset = nil
+	}
+	return obj{"reason": reason, "after_start_ms": start.Milliseconds(), "wait_ms": delay.Milliseconds(),
+		"due_ms": n.attemptAfter.Milliseconds()}
 }
 
 // machineAddresses names the addresses of this machine that lead to others, or "" when there is none.
