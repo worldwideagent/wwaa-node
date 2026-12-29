@@ -1256,13 +1256,14 @@ var netStepsOf = map[string]func(t *testing.T, s *netStory, step netCase) any{
 	"copied-from": func(t *testing.T, s *netStory, step netCase) any {
 		node, part := step.text(t, "node"), *step.region(t, "region")
 		s.now = netAt(step.number(t, "at"))
+		// Match the live node. A long silence can start a new wait on this reply.
+		s.covers.Answered(s.now)
 		if !step.has("covers") || step.boolean(t, "covers") {
 			s.covers.Source(node, part)
 			if !step.boolean(t, "more") {
 				s.covers.Copied(node, part)
 			}
 		}
-		s.covers.Answered(s.now)
 		s.covers.Settle(s.now)
 		return netAccepted
 	},
