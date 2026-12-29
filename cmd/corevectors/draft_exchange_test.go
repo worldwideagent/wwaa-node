@@ -1,12 +1,38 @@
 package main
 
 import (
+	"maps"
 	"reflect"
 	"slices"
 	"testing"
 
 	w "github.com/worldwideagent/wwaa-node/internal/wwap"
 )
+
+func TestDraftCorrectionKeepsItsOriginalName(t *testing.T) {
+	e := draftInputs(t, "set-aside")
+	paid := e.recs["receipt"].(M)
+	refund := maps.Clone(e.recs["receipt-2"].(M))
+	refund["previous"] = draftDigest(paid, draftTestAlgorithm)
+	e.recs["refund"] = refund
+	c := M{"quote": "quote", "acceptance": "acceptance", "evidence": []any{"refund", "receipt"}}
+	if _, err := draftReplyReader(e, c)("refund", "wwap.receipt"); w.CodeOf(err) != w.UnsupportedSuite {
+		t.Fatalf("second name without the vector option: %v", err)
+	}
+	c["algorithms"] = []any{w.DigestName, draftTestAlgorithm}
+	original := draftDigest(refund, w.DigestName)
+	r, err := draftReplyReader(e, c)("refund", "wwap.receipt")
+	if err != nil || r.Digest() != original || r.Str("previous") != draftDigest(paid, w.DigestName) {
+		t.Fatalf("could not match the previous receipt: %v", err)
+	}
+	if draftDigest(refund, w.DigestName) != original {
+		t.Fatal("the input changed")
+	}
+	want := M{"spent": "1500000", "held": "0", "free": "500000"}
+	if got := draftSetAside(e, c); !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+}
 
 // Replay the same signed records in every order. The caller must recheck
 // corrections against a predecessor that arrives later (WIR-036, WIR-041).

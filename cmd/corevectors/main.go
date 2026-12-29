@@ -79,6 +79,20 @@ func (e env) rec(name any, typ string) (*w.Record, error) {
 
 func (e env) ok(name any, typ string) *w.Record { return must(e.rec(name, typ)) }
 
+func checkReply(q, a, r *w.Record, c M) error {
+	switch r.Type {
+	case "wwap.answer":
+		var content []byte
+		if c["content"] != nil {
+			content = append([]byte{}, unhex(c["content"])...)
+		}
+		return w.CheckAnswer(q, a, r, content)
+	case "wwap.operation":
+		return w.CheckOperation(q, a, r)
+	}
+	return w.CheckReceipt(q, a, r, nil)
+}
+
 func (e env) evidence(v any) (*w.Evidence, error) {
 	m := M{}
 	o, _ := v.(M)
@@ -265,17 +279,7 @@ var groups = map[string]func(env, M) any{
 		if err != nil {
 			return refused(err)
 		}
-		switch r.Type {
-		case "wwap.answer":
-			var content []byte
-			if c["content"] != nil {
-				content = append([]byte{}, unhex(c["content"])...)
-			}
-			return accepted(w.CheckAnswer(q, a, r, content))
-		case "wwap.operation":
-			return accepted(w.CheckOperation(q, a, r))
-		}
-		return accepted(w.CheckReceipt(q, a, r, nil))
+		return accepted(checkReply(q, a, r, c))
 	},
 	"core/set-aside": func(e env, c M) any {
 		ac := w.NewAccount(e.ok(c["quote"], "wwap.quote"), e.ok(c["acceptance"], "wwap.acceptance"))
