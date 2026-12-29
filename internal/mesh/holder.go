@@ -319,7 +319,7 @@ func (h *Holder) SetRegion(own *Region) {
 
 // covered: a directory covers every question about listings alone (MSH-041).
 func (h *Holder) covered(w *wanted, covers bool) bool {
-	return w.region != nil && (covers || h.Directory && (w.filter != nil || len(w.types) == 1 && w.types[0] == "wwap.listing"))
+	return w.region != nil && (covers || h.Directory && listingsAlone(w))
 }
 
 func (h *Holder) inside(keys []ListKey) bool {
