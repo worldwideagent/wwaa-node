@@ -18,6 +18,7 @@ type draftSale struct {
 	w.Operation
 	quote, acceptance    *w.Record
 	stored               time.Time
+	storedAnswer         string // input record name, when supplied at store
 	waiting, checkKeeper bool
 	keys                 map[string]bool
 	// Exact signed records are not supplied for every simulated transition.
