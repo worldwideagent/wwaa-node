@@ -454,10 +454,13 @@ func holdFind(t *testing.T, f *holdFile, c obj) any {
 	}
 	now := instantOf(t, c["at"])
 	covers := holdReceive(t, h, f, c, now)
+	// Signatures in this group count as checked. The node, independently of
+	// the question, supplies the identity against which to check its audience.
+	asker := q.Str("issuer")
 	if c["pages"] == true {
 		pages := []any{}
 		for more := true; more; {
-			found, _, _, err := h.Find(q, "", nil, covers(q), now)
+			found, _, _, err := h.Find(q, asker, nil, covers(q), now)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -473,7 +476,7 @@ func holdFind(t *testing.T, f *holdFile, c obj) any {
 		}
 		return obj{"pages": pages}
 	}
-	found, with, _, err := h.Find(q, "", nil, covers(q), now)
+	found, with, _, err := h.Find(q, asker, nil, covers(q), now)
 	if err != nil {
 		return obj{"error": wwap.CodeOf(err)}
 	}
@@ -492,6 +495,9 @@ func holdFind(t *testing.T, f *holdFile, c obj) any {
 // holdReceive makes the node of a case and gives it its records.
 func holdReceive(t *testing.T, h *Holder, f *holdFile, c obj, now time.Time) (covers func(*wwap.Record) bool) {
 	node := c["node"].(obj)
+	if id, ok := node["id"].(string); ok {
+		h.self = id
+	}
 	cov := &Covers{LiveSince: now.Add(-100 * time.Hour), LastLive: now, Now: true}
 	if s, ok := node["own"].(string); ok {
 		own, err := ParseRegion(s)
