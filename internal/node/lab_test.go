@@ -203,8 +203,13 @@ func TestBootWaitAtARestart(t *testing.T) {
 	n.rnd = rand.New(rand.NewPCG(seed-1, 1))
 	go n.begin()
 	eventually(t, "the first attempt of the restart", 5*time.Second, func() bool { return len(events(log, "first_attempt")) == 1 })
-	if ms := number(events(log, "first_attempt")[0], "after_start_ms"); ms < float64(first.Milliseconds()) || ms > 62000 {
-		t.Fatalf("the first attempt came after %v ms, want %v", ms, first)
+	waits := events(log, "first_wait")
+	if len(waits) != 1 || waits[0]["reason"] != "machine" || number(waits[0], "wait_ms") != float64(first.Milliseconds()) {
+		t.Fatalf("expected one wait of %v after restart, got %v", first, waits)
+	}
+	due := number(waits[0], "due_ms")
+	if ms := number(events(log, "first_attempt")[0], "after_start_ms"); ms < due || ms > 62000 {
+		t.Fatalf("the first attempt came after %v ms, due at %v ms", ms, due)
 	}
 }
 

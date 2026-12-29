@@ -1,10 +1,53 @@
 package node
 
 import (
+	"math/rand/v2"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
+
+	"github.com/worldwideagent/wwaa-node/internal/mesh"
 )
+
+// MSH-028. An attempt can still be waiting when the network changes again.
+// All callers follow the new deadline, even when it is earlier than the old one.
+func TestNetworkReturnsWhileWaiting(t *testing.T) {
+	for _, first := range []time.Duration{2 * time.Second, 59 * time.Second} {
+		t.Run(first.String(), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				rng := rand.New(rand.NewPCG(28, 62))
+				n := &Node{clock: NewClock(1, ""), rnd: rng, attemptAfter: first}
+				log := new(sink)
+				n.cfg.Out = log
+				n.table = mesh.NewTable("a", "test", nil, rng)
+				done := make(chan time.Duration, 2)
+				for range 2 {
+					go func() {
+						if err := n.waitAttemptGate(t.Context()); err != nil {
+							t.Error(err)
+						}
+						done <- n.clock.Forward()
+					}()
+				}
+				synctest.Wait()
+				time.Sleep(time.Second)
+				n.networkReturned()
+				want := n.attemptAfter
+				waits := events(log, "first_wait")
+				if len(waits) != 1 || waits[0]["reason"] != "network" || number(waits[0], "after_start_ms") != 1000 ||
+					number(waits[0], "due_ms") != float64(want.Milliseconds()) || want == first {
+					t.Fatalf("deadline %v after network return, got %v", want, waits)
+				}
+				for range 2 {
+					if got := <-done; got != want {
+						t.Errorf("attempt at %v, want %v after the second return", got, want)
+					}
+				}
+			})
+		})
+	}
+}
 
 // After a cut of the own network the contacts have waits of up to an hour. They end when the machine has an address
 // again, but not while the network is away, and not when somebody is live (MSH-028).

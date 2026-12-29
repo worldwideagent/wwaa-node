@@ -59,6 +59,27 @@ A request to sign a record again needs its original digest in the history.
 The test does not demonstrate durable storage, two implementations
 exchanging live messages or independent review of the standard.
 
+## Measure the first attempt after a restart
+
+Use a private mesh and a node with a remembered contact. Start it with
+`run -events` after the machine boots. A new installation with a first
+card or an application restart on a long-running machine is a different
+experiment.
+
+For each start, keep these local events.
+
+| Event | Measurement |
+| --- | --- |
+| `first_wait` | `reason` is `machine` or `network`. The node selects `wait_ms` at `after_start_ms`. The resulting deadline is `due_ms`. |
+| `first_attempt` | `after_start_ms` is when the first outgoing attempt began. |
+
+All times are elapsed milliseconds on the node's forward clock, rounded
+down separately. If another network change replaces a pending wait, use
+the latest deadline. A request can start later when the node is busy.
+For the 100 starts of MSH-062 report the spread of the attempts, the
+selected waits and how late the attempts were. Include any starts where
+no attempt was recorded.
+
 ## Ask a private directory from another implementation
 
 The ordinary tests include `TestDirectoryByIssuer`. To ask the same

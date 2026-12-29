@@ -124,7 +124,8 @@ type Node struct {
 	moved        time.Time            // the last change of stated
 	alarm        string
 	arrived      chan struct{} // closed when a new record arrives
-	attemptAfter time.Duration // monotonic deadline for first attempt after network return (MSH-028)
+	attemptAfter time.Duration // monotonic deadline for the next attempt after boot or network return (MSH-028)
+	attemptReset chan struct{} // closed when a different deadline replaces the one callers are waiting for
 }
 
 // info is what the node remembers about another node beside the table.
