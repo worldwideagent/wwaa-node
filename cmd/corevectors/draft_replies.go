@@ -8,20 +8,54 @@ import (
 	w "github.com/worldwideagent/wwaa-node/internal/wwap"
 )
 
+// WIR-013. Only an exercise explicitly naming the second algorithm can
+// use it. Index just the papers supplied in this case. Resolve references
+// in a comparison copy, keeping each record's original digest so a later
+// correction can still name the exact record that was signed.
+func draftReplyReader(e env, c M) func(any, string) (*w.Record, error) {
+	if !draftImplements(c, draftTestAlgorithm) {
+		return e.rec
+	}
+	papers := append(strs(c["evidence"]), strs(c["beside"])...)
+	papers = append(papers, s(c["acceptance"]), s(c["record"]), s(c["answer"]), s(c["first"]))
+	aliases := map[string]string{}
+	for _, key := range papers {
+		if raw, ok := e.recs[key].(M); ok && key != "" {
+			aliases[draftDigest(raw, draftTestAlgorithm)] = draftDigest(raw, w.DigestName)
+		}
+	}
+	return func(name any, typ string) (*w.Record, error) {
+		r, err := draftRecord(e, name, typ)
+		if err != nil {
+			return nil, err
+		}
+		for _, field := range []string{"acceptance_digest", "answer_digest", "receipt_digest", "previous"} {
+			if local, ok := aliases[r.Str(field)]; ok {
+				r.Obj[field] = local
+			}
+		}
+		return r, nil
+	}
+}
+
 // Instructions for the comparison supply already verified signatures.
 // Still check that all companion records concern this acceptance.
 func draftReplies(e env, c M) any {
-	result := groups["core/replies"](e, c).(M)
-	if result["accepted"] != true || (c["answer"] == nil && c["first"] == nil && c["beside"] == nil) {
-		return result
-	}
+	read := draftReplyReader(e, c)
 	q, a := e.ok(c["quote"], "wwap.quote"), e.ok(c["acceptance"], "wwap.acceptance")
-	r := e.ok(c["record"], s(c["expected_type"]))
+	r, err := read(c["record"], s(c["expected_type"]))
+	if err == nil {
+		err = checkReply(q, a, r, c)
+	}
+	if err != nil {
+		return refused(err)
+	}
+	result := M{"accepted": true}
 	if name, ok := c["answer"]; ok {
 		if r.Type != "wwap.receipt" {
 			return M{"error": w.Malformed}
 		}
-		ans, err := e.rec(name, "wwap.answer")
+		ans, err := read(name, "wwap.answer")
 		if err == nil {
 			err = w.CheckAnswer(q, a, ans, nil)
 		}
@@ -39,7 +73,7 @@ func draftReplies(e env, c M) any {
 		}
 		result["counts"] = false
 		for _, name := range strs(names) {
-			companion, err := e.rec(name, "")
+			companion, err := read(name, "")
 			if err != nil || companion.Str("answer_digest") != r.Digest() {
 				continue
 			}
@@ -60,7 +94,7 @@ func draftReplies(e env, c M) any {
 		if r.Type != "wwap.answer" {
 			return M{"error": w.Malformed}
 		}
-		first, err := e.rec(name, "wwap.operation")
+		first, err := read(name, "wwap.operation")
 		if err == nil {
 			err = w.CheckOperation(q, a, first)
 		}
@@ -147,6 +181,7 @@ func newestReceipts(receipts []*w.Record) ([]*w.Record, map[string]error) {
 }
 
 func draftSetAside(e env, c M) any {
+	read := draftReplyReader(e, c)
 	q, a := e.ok(c["quote"], "wwap.quote"), e.ok(c["acceptance"], "wwap.acceptance")
 	ac := w.NewAccount(q, a)
 	answers := map[string]*w.Record{}
@@ -158,7 +193,7 @@ func draftSetAside(e env, c M) any {
 	}
 	var receipts []received
 	for i, name := range names {
-		r, err := e.rec(name, "")
+		r, err := read(name, "")
 		if err == nil {
 			switch r.Type {
 			case "wwap.operation":

@@ -74,6 +74,10 @@ func draftRecord(e env, name any, typ string) (*w.Record, error) {
 		project(check, "acceptance_digest")
 	case "wwap.acceptance":
 		project(check, "quote_digest")
+	case "wwap.answer", "wwap.receipt", "wwap.operation":
+		for _, field := range []string{"acceptance_digest", "answer_digest", "receipt_digest", "previous"} {
+			project(check, field)
+		}
 	case "wwap.identity":
 		project(check, "previous")
 		next, _ := check["next"].(M)
