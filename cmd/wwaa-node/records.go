@@ -32,7 +32,8 @@ func findCommand(args []string, out, errOut io.Writer) error {
 	if f.NArg() != 0 || dir == "" || topic == "" {
 		return errors.New("find needs -data DIR and -topic TOPIC")
 	}
-	b, _, err := ask(dir, http.MethodGet, "/find?topic="+url.QueryEscape(topic), nil, 25*time.Second, func(n *node.Node) ([]byte, error) {
+	const wait = node.FindTimeout + 5*time.Second
+	b, _, err := ask(dir, http.MethodGet, "/find?topic="+url.QueryEscape(topic), nil, wait, func(n *node.Node) ([]byte, error) {
 		result, err := n.FindTopic(context.Background(), topic)
 		if err != nil {
 			return nil, err

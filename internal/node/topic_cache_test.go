@@ -1,10 +1,44 @@
 package node
 
 import (
+	"context"
+	"net/http"
 	"testing"
 
 	"github.com/worldwideagent/wwaa-node/internal/wwap"
 )
+
+// A local offer can be out of date. If a caller stops while another node
+// is answering, report that we could not finish checking the topic.
+func TestTopicInterruptedWithLocalCopy(t *testing.T) {
+	reader := quietly(t, config(t, 1)).goes()
+	peer := quietly(t, config(t, 2)).goes()
+	reader.meets(t, peer)
+	peer.forget()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	release := make(chan struct{})
+	defer close(release)
+	peer.mu.Lock()
+	peer.say = func(w http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Path != "/wwap/v1/mesh/find" {
+			return false
+		}
+		cancel()
+		<-release
+		return true
+	}
+	peer.mu.Unlock()
+	reader.running.Store(true)
+	result, err := reader.FindTopic(ctx, labTopic+reader.cfg.Name)
+	reader.running.Store(false)
+	if err != nil || len(peer.bodies("find")) != 1 || len(result["items"].([]any)) != 1 {
+		t.Fatalf("expected one question and the local copy, got %v, %v", result, err)
+	}
+	if result["incomplete"] != true {
+		t.Fatal("the local copy was returned as a complete search")
+	}
+}
 
 // A withdrawal learned from a search must outlive that search (MSH-006/007).
 // No timer runs. The publisher never joins, and only one cache gets the update.

@@ -47,6 +47,8 @@ Wait a few seconds for the nodes to connect, then check the state of a node and 
 
 For a busy topic, several nodes may send the same offer. Each issuer and listing ID counts once. If a reply has room only for the names of some listings, the reader asks those holders for the records. A name can turn out to be a newer withdrawal. The reader tries at most 64 extra reads. Use `find -json` and check `incomplete` for an unfinished search, an unread listing or an update the local store could not save. Confirm an offer with its issuer before acting on it.
 
+The running node gives a local `find` command one minute to search. If the search runs out of time, the node reports `incomplete` even when it has a local copy. The command allows five more seconds for the reply.
+
 To stop a node and withdraw its records cleanly, run `./wwaa-node leave -data ./n3`. You can also try three nodes in containers with [deploy/compose.yaml](deploy/compose.yaml).
 
 ## Running on a server
