@@ -5,6 +5,57 @@ import (
 	"time"
 )
 
+// The store fills after both streams have been copied, but before the
+// scheduler gets another turn. The new wait must survive the same save.
+func TestNewWaitBeforeSavingCopies(t *testing.T) {
+	a, b := overlappingPeers(t)
+	now := a.clock.Now()
+	old := copyProgress{Whole: true, Covers: true, Last: now}
+	old.After[0] = "last page"
+	old.Waits.Next = now.Add(time.Hour)
+	a.renewCopies()
+	a.copies[b.self.ID] = &copyFrom{Region: a.table.Own().String(), Filtered: true,
+		copyProgress: old, Notices: &old}
+	a.covers.SetStoreFull(true, now)
+	if err := a.save(); err != nil {
+		t.Fatal(err)
+	}
+	a.stop()
+	a.server.close()
+	a = quietly(t, a.cfg).goes()
+	s := a.copies[b.self.ID]
+	if s == nil || s.Notices == nil {
+		t.Fatal("lost the copies")
+	}
+	for _, p := range []*copyProgress{&s.copyProgress, s.Notices} {
+		if !p.Waits.Next.IsZero() || p.Covers {
+			t.Errorf("old wait or coverage survived: %+v", p)
+		}
+		if p.After[0] != "last page" || !p.Whole {
+			t.Error("lost the saved copy position")
+		}
+	}
+}
+
+func TestWiderRegionKeepsEarlierOffers(t *testing.T) {
+	n := caseNode(t)
+	now := n.clock.Now()
+	half, whole := mustRegion(t, "0/1"), mustRegion(t, "/0")
+	n.covers.SetRegion(&half, now)
+	n.renewCopies()
+	stream := copyProgress{Whole: true, Covers: true}
+	stream.Waits.Next = now.Add(time.Hour)
+	s := &copyFrom{Region: half.String(), Filtered: true, copyProgress: stream, Notices: &stream}
+	n.copies["a"] = s
+	n.covers.SetRegion(&whole, now)
+	n.renewCopies()
+	for _, p := range []*copyProgress{&s.copyProgress, s.Notices} {
+		if !p.Waits.Next.IsZero() || !p.Covers {
+			t.Fatalf("growth should end the delay but keep the offer: %+v", p)
+		}
+	}
+}
+
 // At the first copy turn the clock allows the wait to end, and a live
 // contact has just answered covers true for the whole region (MSH-037).
 func TestWaitForBothKindsOfCopy(t *testing.T) {
@@ -18,6 +69,11 @@ func TestWaitForBothKindsOfCopy(t *testing.T) {
 			b.Node.mu.Unlock()
 			now := a.clock.Now()
 			since := now.Add(-24 * time.Hour)
+			// Both streams finished before this wait began. A directed
+			// copy can run before the scheduler picks the next contact.
+			prior := copyProgress{Whole: true, Covers: true, Last: since}
+			a.copies[b.self.ID] = &copyFrom{Region: a.table.Own().String(), Filtered: true,
+				copyProgress: prior, Notices: &prior}
 			a.covers.HoldBack(since)
 			a.covers.LiveSince, a.covers.LastLive = since, now
 			turn := func(notices bool) {

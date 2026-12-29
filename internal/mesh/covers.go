@@ -34,8 +34,9 @@ type Covers struct {
 	// Room is when the store last had room again after Full. Zero means room
 	// did not start the 24 hours.
 	Room time.Time `json:"room,omitempty"`
-	// Held counts how often a part began to be held back since the program runs. All waits of task 2 end then (MSH-036).
-	Held int `json:"-"`
+	// Apply these changes to task 2 before copying or saving (MSH-036).
+	CopyDue      bool `json:"-"` // all copy waits end, including on growth
+	ForgetOffers bool `json:"-"` // only a new wait for the whole region replaces old offers
 }
 
 // NewCovers is the first start of a node: nothing is held completely.
@@ -48,7 +49,7 @@ func NewCovers(own *Region, now time.Time) *Covers {
 // HoldBack holds the whole region back: at the first start, when the store is a
 // backup or an older copy, and after more than 24 hours without a live contact.
 func (c *Covers) HoldBack(now time.Time) {
-	c.Held++
+	c.CopyDue, c.ForgetOffers = true, true
 	c.Parts = nil
 	if c.Own != nil {
 		c.Parts = []Part{{Region: *c.Own, Since: now}}
@@ -67,7 +68,7 @@ func (c *Covers) SetRegion(own *Region, now time.Time) {
 	case was != nil && was.Contains(*own): // smaller, or the same
 		c.cut(*own)
 	case was != nil && own.Contains(*was): // wider: the siblings on the way up are new
-		c.Held++
+		c.CopyDue = true
 		for i := own.Bits; i < was.Bits; i++ {
 			c.Parts = append(c.Parts, Part{Region: was.Neighbour(i), Since: now})
 		}

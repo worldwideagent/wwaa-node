@@ -685,22 +685,32 @@ func (n *Node) actNearLong(ctx context.Context) {
 	n.tryCandidate(ctx)
 }
 
-// nextCopyLong is nextCopy with -waits long: the contacts of the list of the own region whose wait is over. A node that
-// begins to hold back a part of its region copies from everybody again at once (MSH-036, MSH-037).
+// renewCopies ends both delays once. A new wait for the whole region
+// needs fresh answers in both streams, but keeps their page positions.
+func (n *Node) renewCopies() {
+	if !n.covers.CopyDue {
+		return
+	}
+	for _, s := range n.copies {
+		for _, p := range []*copyProgress{&s.copyProgress, s.Notices} {
+			if p != nil {
+				p.Waits = mesh.Waits{}
+				if n.cfg.Final && n.covers.ForgetOffers {
+					p.Covers = false
+				}
+			}
+		}
+	}
+	n.covers.CopyDue, n.covers.ForgetOffers = false, false
+}
+
+// nextCopyLong is nextCopy with -waits long: the contacts of the list of the own region whose wait is over.
 func (n *Node) nextCopyLong(now time.Time) (*mesh.Contact, bool) {
 	region := n.table.Own()
 	if region == nil {
 		return nil, false
 	}
-	if n.heldBack != n.covers.Held {
-		n.heldBack = n.covers.Held
-		for _, s := range n.copies {
-			s.Waits = mesh.Waits{}
-			if s.Notices != nil {
-				s.Notices.Waits = mesh.Waits{}
-			}
-		}
-	}
+	n.renewCopies()
 	var best, notice *mesh.Contact
 	var last, lastNotice time.Time
 	for _, c := range n.table.Contacts() {
@@ -795,6 +805,8 @@ func (n *Node) actCopy(ctx context.Context, from string) {
 		} else {
 			c = n.nextCopy(now)
 		}
+	} else if n.cfg.Final {
+		n.renewCopies()
 	}
 	if c == nil || n.covers.Full { // MSH-037
 		n.mu.Unlock()
