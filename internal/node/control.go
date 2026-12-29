@@ -116,17 +116,20 @@ func (n *Node) status() obj {
 	defer n.mu.Unlock()
 	now := n.clock.Now()
 	peers := []obj{}
+	const stamp = "2006-01-02T15:04:05.000Z"
 	for _, c := range n.table.Contacts() {
 		i := n.info[c.ID]
 		if i == nil {
 			continue
 		}
 		up := "down"
-		if i.Up && c.Live(now) {
+		live := c.Live(now)
+		if i.Up && live {
 			up = "up"
 		}
 		peers = append(peers, obj{"name": i.Name, "id": c.ID, "addr": trimScheme(c.Used.Address), "state": up, "transport": "https",
-			"since": i.Since.Format("2006-01-02T15:04:05.000Z"), "region": c.Region, "sources": append([]string{}, c.Sources...), "sources_n": len(c.Sources)})
+			"since": i.Since.Format(stamp), "last_answer": c.Answered.Format(stamp), "live": live,
+			"region": c.Region, "sources": append([]string{}, c.Sources...), "sources_n": len(c.Sources)})
 	}
 	state, reasons := n.state(now)
 	held := map[string]int{}

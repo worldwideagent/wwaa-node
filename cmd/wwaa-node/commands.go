@@ -110,11 +110,15 @@ func printStatus(out io.Writer, s map[string]any) {
 	})
 	fmt.Fprintln(out, "Contacts:")
 	eachObject(s["peers"], func(x map[string]any) {
-		if name := strings.TrimSpace(fmt.Sprint(x["name"])); name != "" && name != "<nil>" {
-			fmt.Fprintf(out, "  %s (%v) at %v, since %v, identity %v\n", name, x["state"], x["addr"], x["since"], x["id"])
-		} else {
-			fmt.Fprintf(out, "  (%v) at %v, since %v, identity %v\n", x["state"], x["addr"], x["since"], x["id"])
+		name, _ := x["name"].(string)
+		if name = strings.TrimSpace(name); name != "" {
+			name += " "
 		}
+		fmt.Fprintf(out, "  %s(%v) at %v, since %v", name, x["state"], x["addr"], x["since"])
+		if when, ok := x["last_answer"].(string); ok {
+			fmt.Fprintf(out, ", last answer %s, live %v", when, x["live"])
+		}
+		fmt.Fprintf(out, ", identity %v\n", x["id"])
 	})
 	fmt.Fprintln(out, "Unavailable roles: directory, mailbox, keeper, witness. Local discovery, outside carriers, and the ledger are unavailable.")
 	if warnings, ok := s["warnings"].([]any); ok {
