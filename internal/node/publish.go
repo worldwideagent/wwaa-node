@@ -63,8 +63,9 @@ type round struct {
 	look    *looking
 	holders map[string]string // who has returned, kept or known the record: its address group
 	other   map[string]mesh.Peer
-	placing *mesh.Placing // nil until the lookup has ended
-	next    *mesh.Peer    // the node whose offer did not fit any more
+	placing *mesh.Placing   // nil until the lookup has ended
+	next    *mesh.Peer      // the node whose offer did not fit any more
+	first   map[string]bool // contacts still waiting for the first offer
 	offers  int
 
 	publish  bool            // it publishes the key, and does not only read it back
@@ -348,9 +349,8 @@ func (n *Node) publishKey(ctx context.Context, o *own, k *ownKey, fresh bool) (o
 	}
 	r.begun = now
 	n.mu.Unlock()
-	if load != nil && load.meet && !hidden {
-		load.meet = false
-		n.offerToMet(ctx, o, k, r)
+	if !hidden && !n.offerToMet(ctx, o, k, r) {
+		return false
 	}
 	if !n.look(ctx, r.look, func(p mesh.Peer, a *answer) (best uint64, found int, enough bool) {
 		n.mu.Lock()
@@ -491,20 +491,41 @@ func (r *round) nextOffer() *mesh.Peer {
 // the first publish after a start (MSH-036). The others would only fill their stores with it. That lookup can
 // use up what the action may move, because each node without a known pin signs its answer, and the offers would wait for
 // the next turn. The nodes that ask such a contact now find the newcomer at once. Who takes the record here gets no
-// second offer after the lookup.
-func (n *Node) offerToMet(ctx context.Context, o *own, k *ownKey, r *round) {
+// second offer after the lookup. It returns false if these offers need another turn.
+func (n *Node) offerToMet(ctx context.Context, o *own, k *ownKey, r *round) bool {
+	load := purposeOf(ctx).load
+	if len(r.first) == 0 && (load == nil || !load.meet) {
+		return true
+	}
+	// Recheck liveness and coverage when the next turn resumes the round.
 	n.mu.Lock()
 	met := n.metLocked(k)
 	n.mu.Unlock()
+	if load != nil && load.meet {
+		load.meet = false
+		if r.first == nil {
+			r.first = make(map[string]bool, len(met))
+			for _, p := range met {
+				r.first[p.ID] = true
+			}
+		}
+	}
 	for _, p := range met {
-		load := purposeOf(ctx).load
+		if !r.first[p.ID] {
+			continue
+		}
+		if ctx.Err() != nil {
+			return false
+		}
 		offer := n.offerFor(o, p, load)
+		if len(offer.records) > 0 && !load.whole(offer.size) {
+			return false
+		}
+		delete(r.first, p.ID)
 		if len(offer.records) == 0 {
 			continue
 		}
-		if offer.key = k; !load.whole(offer.size) {
-			return
-		}
+		offer.key = k
 		r.offers++
 		if g, ok := n.put(ctx, p, offer); ok {
 			n.mu.Lock()
@@ -512,6 +533,8 @@ func (n *Node) offerToMet(ctx context.Context, o *own, k *ownKey, r *round) {
 			n.mu.Unlock()
 		}
 	}
+	r.first = nil
+	return true
 }
 
 // metLocked gives the live contacts that get the first offer for a key. The caller holds mu.
