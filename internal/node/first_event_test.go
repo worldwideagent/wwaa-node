@@ -21,6 +21,32 @@ func msOf(t *testing.T, s *sink, ev string) float64 {
 	return ms
 }
 
+// A resumed lookup reports the time of all its turns, including the last
+// checked answer. Waiting for the next turn does not count.
+func TestLookupTimeIncludesItsLastTurn(t *testing.T) {
+	for _, enough := range []bool{false, true} {
+		reader := quietly(t, config(t, 1)).goes()
+		peer := quietly(t, config(t, 2)).goes()
+		reader.meets(t, peer)
+		reader.Node.mu.Lock()
+		k := reader.lookingFor(mesh.KeyOf("topic", "/lab/test"), []string{"wwap.listing"}, mesh.Goal{Wanted: 1}, 1024)
+		reader.Node.mu.Unlock()
+		k.took = 17 * time.Millisecond // earlier turn
+		seen := false
+		done := reader.look(t.Context(), k, func(mesh.Peer, *answer) (uint64, int, bool) {
+			seen = true
+			time.Sleep(3 * time.Millisecond)
+			return 0, 0, enough
+		})
+		if !done || !seen {
+			t.Fatal("the peer did not answer")
+		}
+		if got := msOf(t, reader.log, "lookup"); got != float64(k.took.Milliseconds()) {
+			t.Fatalf("enough=%v: lookup reported %v ms for %v", enough, got, k.took)
+		}
+	}
+}
+
 func TestFirstContactIsOnce(t *testing.T) {
 	n, s := opened(t, config(t, 1))
 	n.noteLiveContact()

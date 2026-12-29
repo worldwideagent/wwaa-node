@@ -55,7 +55,15 @@ func (n *Node) lookup(ctx context.Context, key mesh.Key, types []string, goal me
 // hedge time, with at most one open question on each path, so that one silent node costs a moment and not ten seconds.
 func (n *Node) look(ctx context.Context, k *looking, see visit) (over bool) {
 	begin, load := time.Now(), purposeOf(ctx).load
-	defer func() { k.took += time.Since(begin) }()
+	// A lookup can span several turns. Include the final turn before
+	// writing the event, even when the caller has seen enough.
+	var end string
+	defer func() {
+		k.took += time.Since(begin)
+		if over {
+			n.lookEnds(ctx, k, end)
+		}
+	}()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	type result struct {
@@ -95,9 +103,6 @@ func (n *Node) look(ctx context.Context, k *looking, see visit) (over bool) {
 					continue
 				}
 			}
-			if room {
-				n.lookEnds(ctx, k, k.l.End())
-			}
 			return room
 		}
 		var late <-chan time.Time
@@ -126,7 +131,7 @@ func (n *Node) look(ctx context.Context, k *looking, see visit) (over bool) {
 				}
 			}
 			if enough {
-				n.lookEnds(ctx, k, "enough")
+				end = "enough"
 				return true
 			}
 		case <-late:
