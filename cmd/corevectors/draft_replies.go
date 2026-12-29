@@ -1,6 +1,7 @@
 package main
 
 import (
+	"maps"
 	"math/big"
 	"slices"
 
@@ -79,94 +80,70 @@ func draftReplies(e env, c M) any {
 	return result
 }
 
-// WIR-036 and WIR-041. A correction naming an unseen predecessor is
-// evidence of a second line when it conflicts with a held predecessor.
-// Keep the two lines separate even if the correction arrives first.
-type receiptLines struct {
-	byDigest map[string]*w.Record
-	receipts []*w.Record
-	fork     bool
+// WIR-036 and WIR-041. Return the digest of the one line that this
+// correction continues. An empty digest leaves all earlier lines open.
+func continues(r *w.Record, before, supplied map[string]*w.Record) (string, error) {
+	previous := r.Str("previous")
+	wanted := new(big.Int).Sub(bi(r.Str("revision")), big.NewInt(1)).String()
+	if prev := supplied[previous]; prev != nil && (prev.Str("revision") != wanted || prev.Str("receipt_id") != r.Str("receipt_id")) {
+		return "", w.Refuse(w.BindingMismatch, "receipt revision does not follow its predecessor")
+	}
+	if prev := before[previous]; prev != nil {
+		return previous, w.CheckNextReceipt(prev, r)
+	}
+	possible := ""
+	for name, prev := range before {
+		if prev.Str("revision") == wanted {
+			return "", nil // Another predecessor at that revision proves another line.
+		}
+		if w.CheckNextReceipt(prev, r) == nil {
+			if possible != "" {
+				return "", nil // Across a gap, either line could have continued.
+			}
+			possible = name
+		}
+	}
+	if possible == "" && len(before) > 0 {
+		return "", w.Refuse(w.BindingMismatch, "the correction cannot follow any line")
+	}
+	return possible, nil
 }
 
-func (l *receiptLines) separate(a, b *w.Record) bool {
-	if bi(a.Str("revision")).Cmp(bi(b.Str("revision"))) > 0 {
-		a, b = b, a
+// Compare a whole revision with the same earlier receipts, in either
+// delivery order. A later arrival can supply a missing link.
+func newestReceipts(receipts []*w.Record) ([]*w.Record, map[string]error) {
+	supplied := make(map[string]*w.Record)
+	for _, r := range receipts {
+		supplied[r.Digest()] = r
 	}
-	rev := bi(a.Str("revision"))
-	for b != nil {
-		diff := new(big.Int).Sub(bi(b.Str("revision")), rev)
-		if diff.Sign() == 0 {
-			return a.Digest() != b.Digest()
+	ordered := slices.Collect(maps.Values(supplied))
+	slices.SortFunc(ordered, func(a, b *w.Record) int {
+		return bi(a.Str("revision")).Cmp(bi(b.Str("revision")))
+	})
+	latest := make(map[string]*w.Record)
+	rejected := make(map[string]error)
+	var before map[string]*w.Record
+	var revision string
+	for _, r := range ordered {
+		if r.Str("revision") != revision {
+			revision = r.Str("revision")
+			before = maps.Clone(latest)
 		}
-		if diff.Cmp(big.NewInt(1)) == 0 {
-			return b.Str("previous") != a.Digest()
-		}
-		next := l.byDigest[b.Str("previous")]
-		if next == nil || bi(next.Str("revision")).Cmp(bi(b.Str("revision"))) >= 0 {
-			break
-		}
-		b = next
-	}
-	return false
-}
-
-func (l *receiptLines) add(r *w.Record, supplied map[string]*w.Record) error {
-	if l.byDigest[r.Digest()] != nil {
-		return nil
-	}
-	// When a predecessor is known, it must be the preceding revision.
-	// Reject the record making a bad link even if it came first.
-	if prev := supplied[r.Str("previous")]; prev != nil {
-		step := new(big.Int).Sub(bi(r.Str("revision")), bi(prev.Str("revision")))
-		if step.Cmp(big.NewInt(1)) != 0 || r.Str("receipt_id") != prev.Str("receipt_id") {
-			return w.Refuse(w.BindingMismatch, "receipt revision does not follow its predecessor")
-		}
-	}
-	fork := l.fork
-	for _, held := range l.receipts {
-		if r.Str("receipt_id") == held.Str("receipt_id") && l.separate(held, r) {
-			fork = true
+		previous, err := continues(r, before, supplied)
+		if err != nil {
+			rejected[r.Digest()] = err
 			continue
 		}
-		if err := w.CheckNextReceipt(held, r); err != nil {
-			return err
-		}
+		delete(latest, previous)
+		latest[r.Digest()] = r
 	}
-	l.byDigest[r.Digest()] = r
-	l.receipts = append(l.receipts, r)
-	l.fork = fork
-	return nil
-}
-
-// Reuse the bundled account's refusal and balance rules. After a fork,
-// only the newest receipt on each line is eligible. Free the lesser sum.
-func (l *receiptLines) totals(ac *w.Account) w.Totals {
-	if !l.fork {
-		for _, r := range l.receipts {
-			if err := ac.ApplyReceipt(r); err != nil {
-				panic(err)
-			}
-		}
-		return ac.Totals()
-	}
-	named := map[string]bool{}
-	for _, r := range l.receipts {
-		named[r.Str("previous")] = true
-	}
-	var latest []*w.Record
-	for _, r := range l.receipts {
-		if !named[r.Digest()] {
-			latest = append(latest, r)
-		}
-	}
-	return ac.TotalsFor(latest)
+	return slices.Collect(maps.Values(latest)), rejected
 }
 
 func draftSetAside(e env, c M) any {
 	q, a := e.ok(c["quote"], "wwap.quote"), e.ok(c["acceptance"], "wwap.acceptance")
 	ac := w.NewAccount(q, a)
 	answers := map[string]*w.Record{}
-	known := map[string]*w.Record{}
 	names := strs(c["evidence"])
 	faults := make([]error, len(names))
 	type received struct {
@@ -188,26 +165,28 @@ func draftSetAside(e env, c M) any {
 			case "wwap.receipt":
 				err = w.CheckReceipt(q, a, r, nil)
 				if err == nil {
-					known[r.Digest()] = r
 					receipts = append(receipts, received{i, r})
 				}
 			}
 		}
 		faults[i] = err
 	}
-	// Check corrections in revision order against all the evidence, including
-	// an answer or a named predecessor that the caller received later.
-	slices.SortStableFunc(receipts, func(a, b received) int {
-		return bi(a.r.Str("revision")).Cmp(bi(b.r.Str("revision")))
-	})
-	lines := receiptLines{byDigest: map[string]*w.Record{}}
+	// An answer can lower the charge even when it arrived last.
+	var checked []*w.Record
 	for _, item := range receipts {
 		i, r := item.pos, item.r
 		if ans := answers[r.Str("answer_digest")]; ans != nil {
 			faults[i] = w.CheckReceiptPayees(q, ans, r)
 		}
 		if faults[i] == nil {
-			faults[i] = lines.add(r, known)
+			checked = append(checked, r)
+		}
+	}
+	latest, rejected := newestReceipts(checked)
+	for _, item := range receipts {
+		if err := rejected[item.r.Digest()]; err != nil {
+			faults[item.pos] = err
+			delete(rejected, item.r.Digest())
 		}
 	}
 	var errors []any
@@ -216,7 +195,7 @@ func draftSetAside(e env, c M) any {
 			errors = append(errors, w.CodeOf(err))
 		}
 	}
-	t := lines.totals(ac)
+	t := ac.TotalsFor(latest)
 	out := M{"spent": t.Spent.String(), "held": t.Held.String(), "free": t.Free.String()}
 	if len(errors) > 0 {
 		out["errors"] = errors

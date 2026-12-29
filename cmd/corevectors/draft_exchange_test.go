@@ -2,6 +2,7 @@ package main
 
 import (
 	"reflect"
+	"slices"
 	"testing"
 
 	w "github.com/worldwideagent/wwaa-node/internal/wwap"
@@ -101,6 +102,51 @@ func TestDraftPerPayeeCap(t *testing.T) {
 	}
 }
 
+func TestDraftReceiptGaps(t *testing.T) {
+	// With revision 2 missing, the smaller return can only follow the
+	// hold. The larger return could follow either first receipt.
+	money := func(amount string) M { return M{"asset_id": "test:credit", "exponent": int64(0), "amount": amount} }
+	row := func(rev, prev, paid, back, held string) *w.Record {
+		return w.Bare("wwap.receipt", M{
+			"receipt_id": "r", "revision": rev, "previous": prev,
+			"charged": money(paid), "returned": money(back), "still_chargeable": money(held),
+		})
+	}
+	hold := row("1", "", "0", "0", "10")
+	charge := row("1", "", "9", "0", "0")
+	missing := row("2", charge.Digest(), "9", "1", "0")
+	large := row("3", missing.Digest(), "9", "9", "0")
+	small := row("3", "unknown", "2", "2", "0")
+	for _, test := range []struct {
+		records, want []*w.Record
+		refused       *w.Record
+	}{
+		{[]*w.Record{charge, large}, []*w.Record{large}, nil},
+		{[]*w.Record{small, charge}, []*w.Record{charge}, small},
+		{[]*w.Record{hold, charge, large}, []*w.Record{hold, charge, large}, nil},
+		{[]*w.Record{small, large, charge, hold}, []*w.Record{charge, small, large}, nil},
+		{[]*w.Record{hold, charge, large, small}, []*w.Record{charge, small, large}, nil},
+		{[]*w.Record{large, hold, charge, missing}, []*w.Record{large, hold}, nil},
+	} {
+		latest, bad := newestReceipts(test.records)
+		if test.refused != nil {
+			name := test.refused.Digest()
+			if w.CodeOf(bad[name]) != w.BindingMismatch {
+				t.Fatalf("bad link: %v", bad)
+			}
+			delete(bad, name)
+		}
+		if len(bad) != 0 || len(latest) != len(test.want) {
+			t.Fatalf("got %d latest and %v, want %d", len(latest), bad, len(test.want))
+		}
+		for _, expected := range test.want {
+			if !slices.Contains(latest, expected) {
+				t.Errorf("lost line ending at %s", expected.Digest())
+			}
+		}
+	}
+}
+
 func TestDraftReceiptBranches(t *testing.T) {
 	money := func(n string) M { return M{"asset_id": "test:credit", "exponent": int64(0), "amount": n} }
 	payees := []any{M{"identity": "p", "role": "provider", "amount": "10"}}
@@ -121,11 +167,16 @@ func TestDraftReceiptBranches(t *testing.T) {
 	// Initially the unseen line frees 3. A later correction frees 9
 	// on that line, so the newest receipt on the original line (7) wins.
 	for _, order := range [][]*w.Record{{first, corrected, parallel}, {parallel, corrected, first}} {
-		lines := receiptLines{byDigest: map[string]*w.Record{}}
-		add := func(r *w.Record) error { return lines.add(r, lines.byDigest) }
+		var receipts, latest []*w.Record
+		add := func(r *w.Record) error {
+			receipts = append(receipts, r)
+			var rejected map[string]error
+			latest, rejected = newestReceipts(receipts)
+			return rejected[r.Digest()]
+		}
 		check := func(want string) {
 			t.Helper()
-			if got := lines.totals(w.NewAccount(q, a)).Free.String(); got != want {
+			if got := w.NewAccount(q, a).TotalsFor(latest).Free.String(); got != want {
 				t.Fatalf("freed %s, want %s", got, want)
 			}
 		}
