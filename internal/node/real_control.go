@@ -13,6 +13,10 @@ import (
 	"github.com/worldwideagent/wwaa-node/internal/wwap"
 )
 
+// FindTimeout bounds a search on the control socket. Allow the node to
+// return verified items and the incomplete flag before the client gives up.
+const FindTimeout = time.Minute
+
 // ControlSocket serves the local-only Unix control socket (mode 0600) in the data folder.
 func (n *Node) ControlSocket() error {
 	if !n.cfg.Real {
@@ -79,7 +83,9 @@ func (n *Node) ControlSocket() error {
 	mux.HandleFunc("POST /join", join)
 	mux.HandleFunc("POST /take", join)
 	mux.HandleFunc("GET /find", func(w http.ResponseWriter, r *http.Request) {
-		result, err := n.FindTopic(r.Context(), r.URL.Query().Get("topic"))
+		ctx, cancel := context.WithTimeout(r.Context(), FindTimeout)
+		defer cancel()
+		result, err := n.FindTopic(ctx, r.URL.Query().Get("topic"))
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return

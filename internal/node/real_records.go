@@ -274,7 +274,9 @@ func (n *Node) FindTopic(ctx context.Context, topic string) (obj, error) {
 		_, groups, asked, any := lookup.Result()
 		localOnly = !any
 		out["nodes_asked"], out["address_groups"] = asked, groups
-		out["incomplete"] = unread || lookup.End() == mesh.EndLimit || lookup.End() == "stopped"
+		// "stopped" is a diagnostic, not a lookup end. A caller can also
+		// stop while a last answer is in flight after reaching the goal.
+		out["incomplete"] = unread || !lookup.Over() || lookup.End() == mesh.EndLimit || ctx.Err() != nil
 		if len(items) == 0 {
 			out["report"] = notFound(lookup)
 		}
