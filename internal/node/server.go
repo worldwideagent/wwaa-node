@@ -390,7 +390,10 @@ func (s *server) answerFind(w http.ResponseWriter, r *http.Request) (obj, error)
 
 // withOwn adds the evidence for the signature of the answer itself, each record once (MSH-022).
 func (n *Node) withOwn(evidence obj) obj {
-	ownEv := n.self.EvidenceSnapshot()
+	return joinedEvidence(evidence, n.self.EvidenceSnapshot())
+}
+
+func joinedEvidence(evidence, ownEv obj) obj {
 	out := emptyEvidence()
 	for list := range out {
 		all, _ := evidence[list].([]any)

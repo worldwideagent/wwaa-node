@@ -136,7 +136,7 @@ func (n *Node) finish(left []*unfinished, gone []obj, took time.Duration) error 
 	var packErr error
 	if len(records) > 0 {
 		var b bytes.Buffer
-		puts, err := mesh.FillPuts(records, nil, func([]string) obj { return n.evidenceFor(&wwap.Record{Obj: obj{"issuer": n.self.ID}}) })
+		puts, err := mesh.FillPuts(records, nil, func([]string) obj { return n.signerEvidence(n.self.ID) })
 		if err == nil {
 			err = mesh.WritePack(&b, puts, nil)
 		}
