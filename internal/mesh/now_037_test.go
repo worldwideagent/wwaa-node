@@ -68,6 +68,30 @@ func TestNowMSH037(t *testing.T) {
 		}
 	})
 
+	t.Run("copy-of-a-smaller-region", func(t *testing.T) {
+		c := NewCovers(&own, now)
+		c.Now = true
+		c.Answered(now)
+		c.Source("n1", own)
+		half := *netRegion(t, "8/1")
+		c.Source("n2", half)
+		c.Copied("n2", half)
+		for m := 15; m <= 24*60; m += 15 {
+			at := now.Add(time.Duration(m) * time.Minute)
+			c.Answered(at)
+			c.Settle(at)
+		}
+		end := now.Add(24 * time.Hour)
+		if c.Covers(&half, end) || len(c.Parts) != 1 {
+			t.Fatalf("a smaller copy divided the waiting part: %+v", c.Parts)
+		}
+		c.Copied("n1", own)
+		c.Settle(end)
+		if !c.Covers(&own, end) {
+			t.Fatal("still waiting after a copy of the whole part")
+		}
+	})
+
 	t.Run("store-full", func(t *testing.T) {
 		c := NewCovers(&own, now)
 		c.Now = true
