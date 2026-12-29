@@ -976,12 +976,15 @@ func (n *Node) nextKey(fresh bool) (o *own, best *ownKey) {
 	first := func(a, b bool) int { return map[bool]int{true: 1}[b] - map[bool]int{true: 1}[a] }
 	now, contacts := n.clock.Now(), n.contactIDs()
 	n.pruneForeignLocked(now)
-	order := func(a, b *ownKey) int {
+	order := func(x *own, a *ownKey, y *own, b *ownKey) int {
 		if fresh && n.rules.long {
 			return cmp.Or(len(a.known)+len(a.refused)-len(b.known)-len(b.refused), first(a.round != nil, b.round != nil), a.last.Compare(b.last))
 		}
 		if n.rules.long {
-			return cmp.Or(first(a.round != nil, b.round != nil), first(!a.looked, !b.looked), a.waits.Next.Compare(b.waits.Next))
+			// Finish a round before starting another (MSH-036). Among
+			// equally urgent keys, give the node's own records priority.
+			return cmp.Or(first(a.round != nil, b.round != nil), first(!x.foreign, !y.foreign),
+				first(!a.looked, !b.looked), a.waits.Next.Compare(b.waits.Next))
 		}
 		if fresh {
 			return cmp.Or(len(a.known)-len(b.known), first(a.round != nil, b.round != nil), a.last.Compare(b.last))
@@ -996,9 +999,7 @@ func (n *Node) nextKey(fresh bool) (o *own, best *ownKey) {
 			if n.rules.long && !fresh && !n.keyDue(k, contacts, now) {
 				continue
 			}
-			// The records of this node come first, so that thousands of others do not hold them up.
-			if !k.busy && (best == nil || n.rules.long && !fresh && x.foreign != o.foreign && o.foreign ||
-				(!n.rules.long || fresh || x.foreign == o.foreign) && order(k, best) < 0) {
+			if !k.busy && (best == nil || order(x, k, o, best) < 0) {
 				o, best = x, k
 			}
 		}

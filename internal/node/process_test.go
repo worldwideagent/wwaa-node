@@ -1021,8 +1021,8 @@ func TestEndedAttemptTakesNoPlace(t *testing.T) {
 	}
 }
 
-// The records of this node come before those of others, however many there are, and a look at all of them is cheap,
-// because every message waits meanwhile.
+// This node starts its own records first, however many others there are.
+// Looking at all of them must be cheap, because every message waits meanwhile.
 func TestManyForeignRecordsHoldNothingUp(t *testing.T) {
 	n := testRealNode(t)
 	other := testOtherNode(t, n.cfg.Mesh)
@@ -1047,6 +1047,18 @@ func TestManyForeignRecordsHoldNothingUp(t *testing.T) {
 	if o, _ := n.nextKey(false); o != mine {
 		t.Fatal("a record of somebody else came before the own one")
 	}
+	// A listing that was already being offered at the end of the
+	// first twelve turns continues on the next publishing turn (MSH-036).
+	pending := n.records[maxForeign-1].keys[0]
+	pending.round = &round{}
+	if _, k := n.nextKey(false); k != pending {
+		t.Fatal("a new task overtook an unfinished publication")
+	}
+	pending.busy = true
+	if o, _ := n.nextKey(false); o != mine {
+		t.Fatal("a busy key stopped a local publication")
+	}
+	pending.busy, pending.round = false, nil
 	mine.keys[0].busy = true
 	if o, _ := n.nextKey(false); o == nil || !o.foreign {
 		t.Fatal("the records of others get no turn")
