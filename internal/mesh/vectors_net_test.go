@@ -984,8 +984,8 @@ type netStory struct {
 func netRunSteps(t *testing.T, c netCase) any {
 	s := &netStory{table: NewTable("self", "public", nil, rand.New(rand.NewPCG(1, 1))), now: netAt(0)}
 	s.table.Now = true
-	if c.has("own") { // the store is complete at the beginning
-		s.covers = &Covers{Own: c.region(t, "own"), LastLive: netAt(0), LiveSince: netAt(0), Now: true}
+	if c.has("own") { // The store starts complete. Only a step can record a reply.
+		s.covers = &Covers{Own: c.region(t, "own"), Now: true}
 	}
 	if c.has("wall") {
 		s.guard = &ClockGuard{}
