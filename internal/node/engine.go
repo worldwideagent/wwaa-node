@@ -101,6 +101,14 @@ func (n *Node) runBody() error {
 		}
 	}
 	n.log("start", obj{"id": n.self.ID, "suite": n.cfg.Suite, "mesh": n.cfg.Mesh, "speed": n.cfg.Speed, "checks": labChecks, "switches": n.cfg.switched(), "again": n.again})
+	// Start the one machine wait before saving and signing. Local work
+	// can use this time. No caller gets past ready until begin.
+	if n.shouldBootWait() {
+		n.mu.Lock()
+		wait := n.firstWaitLocked("machine")
+		n.mu.Unlock()
+		n.log("first_wait", wait)
+	}
 	if n.cfg.Real {
 		if warning := keyReminder(n.cfg.Dir, n.clock.Now()); warning != "" {
 			n.log("warning", obj{"msg": warning})
@@ -168,13 +176,7 @@ func (n *Node) shouldBootWait() bool {
 // few seconds would ask all its contacts each time. It only tries the entries by hand whose wait is over.
 func (n *Node) begin() {
 	defer close(n.begun)
-	if n.shouldBootWait() {
-		n.mu.Lock()
-		wait := n.firstWaitLocked("machine")
-		n.mu.Unlock()
-		n.log("first_wait", wait)
-		_ = n.waitAttemptGate(n.working)
-	}
+	_ = n.waitAttemptGate(n.working)
 	close(n.ready)
 	if n.working.Err() != nil {
 		return
