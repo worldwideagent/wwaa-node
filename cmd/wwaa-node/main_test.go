@@ -196,6 +196,22 @@ func waitFor(t *testing.T, limit time.Duration, condition func() bool) {
 
 func contacts(s map[string]any) int { return len(s["peers"].([]any)) }
 
+func TestStatusShowsWhenAContactAnswered(t *testing.T) {
+	peer := map[string]any{"addr": "test:1", "id": "holder", "state": "down", "since": "later"}
+	s := map[string]any{"peers": []any{peer}}
+	var out bytes.Buffer
+	printStatus(&out, s)
+	if !strings.Contains(out.String(), "since later, identity holder") || strings.Contains(out.String(), "last answer") {
+		t.Fatal("status from an older node:", out.String())
+	}
+	peer["name"], peer["last_answer"], peer["live"] = "store", "earlier", true
+	out.Reset()
+	printStatus(&out, s)
+	if !strings.Contains(out.String(), "store (down) at test:1, since later, last answer earlier, live true, identity holder") {
+		t.Fatal(out.String())
+	}
+}
+
 func TestRealProcesses(t *testing.T) {
 	t.Parallel()
 	root := folder(t)

@@ -76,6 +76,46 @@ func TestFirstContactIsOnce(t *testing.T) {
 	msOf(t, s, "first_contact")
 }
 
+// A failed dial changes the link state but does not erase the last
+// answer. Only an answer less than 30 minutes old counts for MSH-027.
+func TestStatusDatesTheLastAnswer(t *testing.T) {
+	n, _ := opened(t, config(t, 1))
+	at := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	set := func(d time.Duration) { n.clock.freeze.Store(at.Add(d).UnixMilli()) }
+	set(0)
+	n.mu.Lock()
+	syntheticLiveContact(n, "holder")
+	n.info["holder"] = &info{}
+	n.mu.Unlock()
+	check := func(link string, live bool, since, answered string) {
+		t.Helper()
+		s := n.status()
+		peers := s["peers"].([]obj)
+		if len(peers) != 1 {
+			t.Fatalf("contacts: %v", peers)
+		}
+		p := peers[0]
+		if p["state"] != link || p["live"] != live || p["since"] != since || p["last_answer"] != answered ||
+			(s["state"] == "linked") != live {
+			t.Fatalf("state %v, contact %v", s["state"], p)
+		}
+	}
+	const first = "2026-01-01T12:00:00.000Z"
+	const last = "2026-01-01T12:01:00.000Z"
+	const missed = "2026-01-01T12:02:00.000Z"
+	n.up("holder")
+	check("up", true, first, first)
+	set(time.Minute)
+	n.up("holder")
+	check("up", true, first, last)
+	set(2 * time.Minute)
+	n.down("holder")
+	set(31*time.Minute - time.Millisecond)
+	check("down", true, missed, last)
+	set(31 * time.Minute)
+	check("down", false, missed, last)
+}
+
 func TestFirstOfferIsThePut(t *testing.T) {
 	n, s := opened(t, config(t, 1))
 	if err := n.signRecords(); err != nil {
