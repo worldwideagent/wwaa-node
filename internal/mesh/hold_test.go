@@ -301,6 +301,33 @@ func TestHoldAnswerSharesItsOwnEvidence(t *testing.T) {
 	}
 }
 
+// MSH-040 and MSH-041. A reader must recognise the same listing-only
+// questions as a directory, including an empty answer outside its region.
+func TestFilteredDirectoryAnswer(t *testing.T) {
+	desk, reader := openTest(t, wwap.Policy{}), openTest(t, wwap.Policy{})
+	desk.Directory = true
+	now := testStart.Add(time.Hour)
+	for _, types := range [][]any{{}, {"wwap.listing"}, {"wwap.listing", "wwap.node"}} {
+		for _, filtered := range []bool{false, true} {
+			ask := searchFor(t, "/0", types, 8, now).Obj
+			if filtered {
+				ask["extensions"] = obj{"filter/1": obj{"kinds": []any{"answer"}}}
+				ask["critical_extensions"] = []any{"filter/1"}
+			}
+			q := member(t, ask)
+			found, with, evidence, err := desk.Find(q, "", nil, false, now)
+			if err != nil || len(with) != 0 {
+				t.Fatal(with, err)
+			}
+			body := obj{"record": found, "with": []any{}, "evidence": evidence}
+			answer, err := CheckAnswer(q, holdNode, body, reader, now)
+			if err != nil || answer.Covers != (filtered || len(types) == 1) {
+				t.Errorf("types %v, filtered %v: %+v %v", types, filtered, answer, err)
+			}
+		}
+	}
+}
+
 // TestHoldAnswer sends records from one holder to another as a question and its answer
 // do, with real signatures, and spoils one of them on the way.
 func TestHoldAnswer(t *testing.T) {

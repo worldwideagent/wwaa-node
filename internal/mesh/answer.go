@@ -136,10 +136,9 @@ func fits(q *wwap.Record, w *wanted, f *wwap.Record, asked string) error {
 	return nil
 }
 
-// listingsAlone is a question about listings and nothing else (MSH-041). A directory
-// may cover one even when its region does not contain the question.
+// A filter asks only for listings even with empty or mixed types (MSH-040, MSH-041).
 func listingsAlone(w *wanted) bool {
-	return len(w.types) == 1 && w.types[0] == "wwap.listing"
+	return w.filter != nil || len(w.types) == 1 && w.types[0] == "wwap.listing"
 }
 
 // answerCovers: the region in the answer contains the region of the question (MSH-019).
