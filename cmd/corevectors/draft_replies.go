@@ -2,6 +2,7 @@ package main
 
 import (
 	"math/big"
+	"slices"
 
 	w "github.com/worldwideagent/wwaa-node/internal/wwap"
 )
@@ -139,20 +140,20 @@ func (l *receiptLines) separate(a, b *w.Record) bool {
 	return false
 }
 
-func (l *receiptLines) add(r *w.Record) error {
+func (l *receiptLines) add(r *w.Record, supplied map[string]*w.Record) error {
 	if l.byDigest[r.Digest()] != nil {
 		return nil
 	}
+	// When a predecessor is known, it must be the preceding revision.
+	// Reject the record making a bad link even if it came first.
+	if prev := supplied[r.Str("previous")]; prev != nil {
+		step := new(big.Int).Sub(bi(r.Str("revision")), bi(prev.Str("revision")))
+		if step.Cmp(big.NewInt(1)) != 0 || r.Str("receipt_id") != prev.Str("receipt_id") {
+			return w.Refuse(w.BindingMismatch, "receipt revision does not follow its predecessor")
+		}
+	}
 	fork := l.fork
 	for _, held := range l.receipts {
-		// A missing predecessor is allowed. A known one fixes the
-		// revision on both sides of the link, in either arrival order.
-		for _, pair := range [][2]*w.Record{{held, r}, {r, held}} {
-			before, after := pair[0], pair[1]
-			if after.Str("previous") == before.Digest() && new(big.Int).Sub(bi(after.Str("revision")), bi(before.Str("revision"))).Cmp(big.NewInt(1)) != 0 {
-				return w.Refuse(w.BindingMismatch, "receipt revision does not follow its predecessor")
-			}
-		}
 		if r.Str("receipt_id") == held.Str("receipt_id") && l.separate(held, r) {
 			fork = true
 			continue
@@ -182,30 +183,28 @@ func (l *receiptLines) totals(ac *w.Account) w.Totals {
 	for _, r := range l.receipts {
 		named[r.Str("previous")] = true
 	}
-	var best w.Totals
+	var latest []*w.Record
 	for _, r := range l.receipts {
-		if named[r.Digest()] {
-			continue
-		}
-		line := *ac
-		if err := line.ApplyReceipt(r); err != nil {
-			panic(err)
-		}
-		t := line.Totals()
-		if best.Free == nil || t.Free.Cmp(best.Free) < 0 {
-			best = t
+		if !named[r.Digest()] {
+			latest = append(latest, r)
 		}
 	}
-	return best
+	return ac.TotalsFor(latest)
 }
 
 func draftSetAside(e env, c M) any {
 	q, a := e.ok(c["quote"], "wwap.quote"), e.ok(c["acceptance"], "wwap.acceptance")
 	ac := w.NewAccount(q, a)
-	lines := receiptLines{byDigest: map[string]*w.Record{}}
 	answers := map[string]*w.Record{}
-	var errors []any
-	for _, name := range strs(c["evidence"]) {
+	known := map[string]*w.Record{}
+	names := strs(c["evidence"])
+	faults := make([]error, len(names))
+	type received struct {
+		pos int
+		r   *w.Record
+	}
+	var receipts []received
+	for i, name := range names {
 		r, err := e.rec(name, "")
 		if err == nil {
 			switch r.Type {
@@ -218,14 +217,31 @@ func draftSetAside(e env, c M) any {
 				}
 			case "wwap.receipt":
 				err = w.CheckReceipt(q, a, r, nil)
-				if ans := answers[r.Str("answer_digest")]; err == nil && ans != nil {
-					err = checkAnswerCharge(q, ans, r)
-				}
 				if err == nil {
-					err = lines.add(r)
+					known[r.Digest()] = r
+					receipts = append(receipts, received{i, r})
 				}
 			}
 		}
+		faults[i] = err
+	}
+	// Check corrections in revision order against all the evidence, including
+	// an answer or a named predecessor that the caller received later.
+	slices.SortStableFunc(receipts, func(a, b received) int {
+		return bi(a.r.Str("revision")).Cmp(bi(b.r.Str("revision")))
+	})
+	lines := receiptLines{byDigest: map[string]*w.Record{}}
+	for _, item := range receipts {
+		i, r := item.pos, item.r
+		if ans := answers[r.Str("answer_digest")]; ans != nil {
+			faults[i] = checkAnswerCharge(q, ans, r)
+		}
+		if faults[i] == nil {
+			faults[i] = lines.add(r, known)
+		}
+	}
+	var errors []any
+	for _, err := range faults {
 		if err != nil {
 			errors = append(errors, w.CodeOf(err))
 		}

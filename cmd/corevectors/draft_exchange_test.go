@@ -1,10 +1,51 @@
 package main
 
 import (
+	"reflect"
 	"testing"
 
 	w "github.com/worldwideagent/wwaa-node/internal/wwap"
 )
+
+// Replay the same signed records in every order. The caller must recheck
+// corrections against a predecessor that arrives later (WIR-036, WIR-041).
+func TestDraftReceiptOrder(t *testing.T) {
+	e := draftInputs(t, "set-aside")
+	for _, trial := range []struct {
+		evidence          []any
+		spent, held, free string
+		mismatch          bool
+	}{
+		{[]any{"receipt-open", "receipt"}, "2000000", "0", "0", false},
+		{[]any{"receipt-2-falls", "receipt"}, "2000000", "0", "0", true},
+		{[]any{"receipt-2-rises", "receipt-nothing"}, "0", "0", "2000000", true},
+		{[]any{"receipt", "receipt-2-of-another", "receipt-2"}, "1500000", "0", "500000", true},
+		{[]any{"receipt-open", "receipt-half", "operation-refused"}, "0", "2000000", "0", false},
+		{[]any{"operation-refused", "receipt", "receipt-open", "receipt-2"}, "0", "2000000", "0", false},
+	} {
+		want := M{"spent": trial.spent, "held": trial.held, "free": trial.free}
+		if trial.mismatch {
+			want["errors"] = []any{w.BindingMismatch}
+		}
+		order := trial.evidence
+		var replay func(int)
+		replay = func(start int) {
+			if start == len(order) {
+				got := draftSetAside(e, M{"quote": "quote", "acceptance": "acceptance", "evidence": order})
+				if !reflect.DeepEqual(got, want) {
+					t.Errorf("%v: got %v, want %v", order, got, want)
+				}
+				return
+			}
+			for i := start; i < len(order); i++ {
+				order[start], order[i] = order[i], order[start]
+				replay(start + 1)
+				order[start], order[i] = order[i], order[start]
+			}
+		}
+		replay(0)
+	}
+}
 
 func TestDraftQuoteNamesTheDeliveredOrder(t *testing.T) {
 	order := M{"type": "wwap.order", "version": int64(1), "signatures": []any{},
@@ -67,6 +108,7 @@ func TestDraftReceiptBranches(t *testing.T) {
 	// on that line, so the newest receipt on the original line (7) wins.
 	for _, order := range [][]*w.Record{{first, corrected, parallel}, {parallel, corrected, first}} {
 		lines := receiptLines{byDigest: map[string]*w.Record{}}
+		add := func(r *w.Record) error { return lines.add(r, lines.byDigest) }
 		check := func(want string) {
 			t.Helper()
 			if got := lines.totals(w.NewAccount(q, a)).Free.String(); got != want {
@@ -74,20 +116,20 @@ func TestDraftReceiptBranches(t *testing.T) {
 			}
 		}
 		for _, r := range order {
-			if err := lines.add(r); err != nil {
+			if err := add(r); err != nil {
 				t.Fatal(err)
 			}
 		}
 		check("3")
-		if err := lines.add(next); err != nil {
+		if err := add(next); err != nil {
 			t.Fatal(err)
 		}
-		if err := lines.add(parallel); err != nil {
+		if err := add(parallel); err != nil {
 			t.Fatal(err)
 		}
 		check("7")
 		for _, bad := range []*w.Record{receipt("4", next.Digest(), "1"), receipt("5", next.Digest(), "9")} {
-			if err := lines.add(bad); w.CodeOf(err) != w.BindingMismatch {
+			if err := add(bad); w.CodeOf(err) != w.BindingMismatch {
 				t.Fatalf("bad correction: %v", err)
 			}
 			check("7")

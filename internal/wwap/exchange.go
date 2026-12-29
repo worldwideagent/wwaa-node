@@ -560,16 +560,19 @@ func (s *Account) otherLine(a, b *Record) bool {
 func (s *Account) tips() []*Record {
 	var top *Record
 	named, seen := map[string]bool{}, map[string]bool{}
-	s.Contradiction = false
+	fork := false
 	for _, rc := range s.receipts {
-		s.Contradiction = s.Contradiction || seen[rc.Str("revision")]
+		fork = fork || seen[rc.Str("revision")]
 		seen[rc.Str("revision")], named[rc.Str("previous")] = true, true
 		if top == nil || num(rc.Str("revision")).Cmp(num(top.Str("revision"))) > 0 {
 			top = rc
 		}
 	}
-	if top == nil || !s.Contradiction {
-		return slices.DeleteFunc([]*Record{top}, func(r *Record) bool { return r == nil })
+	if top == nil {
+		return nil
+	}
+	if !fork {
+		return []*Record{top}
 	}
 	return slices.DeleteFunc(slices.Clone(s.receipts), func(r *Record) bool { return named[r.digest] })
 }
@@ -585,28 +588,27 @@ func (s *Account) of(rc *Record) Totals {
 }
 
 func (s *Account) Totals() Totals {
+	return s.TotalsFor(s.tips())
+}
+
+// TotalsFor compares the newest verified receipt on every line together.
+// A refusal can release a hold only when none of those lines shows a charge.
+func (s *Account) TotalsFor(latest []*Record) Totals {
 	zero := func() *big.Int { return new(big.Int) }
-	top := s.tips()
+	charged := false
 	var best *Totals
-	for _, rc := range top {
-		if t := s.of(rc); best == nil || t.Free.Cmp(best.Free) < 0 {
+	for _, rc := range latest {
+		charged = charged || num(rc.Map("charged")["amount"]).Sign() > 0
+		t := s.of(rc)
+		if best == nil || t.Free.Cmp(best.Free) < 0 ||
+			(t.Free.Cmp(best.Free) == 0 && t.Spent.Cmp(best.Spent) > 0) {
 			best = &t
 		}
 	}
 	all := Totals{zero(), zero(), new(big.Int).Set(s.Reserved)}
-	if s.refusal != nil {
-		if best == nil {
-			return all
-		}
-		charge := false
-		for _, rc := range s.receipts {
-			charge = charge || num(rc.Map("charged")["amount"]).Sign() > 0
-		}
-		if !charge {
-			return all
-		}
-		s.Contradiction = true
-		return *best
+	s.Contradiction = len(latest) > 1 || (s.refusal != nil && charged)
+	if s.refusal != nil && !charged {
+		return all
 	}
 	if best != nil {
 		return *best
