@@ -117,20 +117,26 @@ func TestDraftReceiptGaps(t *testing.T) {
 	missing := row("2", charge.Digest(), "9", "1", "0")
 	large := row("3", missing.Digest(), "9", "9", "0")
 	small := row("3", "unknown", "2", "2", "0")
+	fell := row("2", charge.Digest(), "0", "0", "0")
+	rose := row("3", fell.Digest(), "9", "9", "0")
+	// The falling charge cannot fill a gap. But when named directly it
+	// still proves that the next receipt increased the maximum charge.
 	for _, test := range []struct {
-		records, want []*w.Record
-		refused       *w.Record
+		records, want, refused []*w.Record
 	}{
 		{[]*w.Record{charge, large}, []*w.Record{large}, nil},
-		{[]*w.Record{small, charge}, []*w.Record{charge}, small},
+		{[]*w.Record{charge, fell, large}, []*w.Record{large}, []*w.Record{fell}},
+		{[]*w.Record{charge, fell, rose}, []*w.Record{charge}, []*w.Record{fell, rose}},
+		{[]*w.Record{rose, fell, charge}, []*w.Record{charge}, []*w.Record{fell, rose}},
+		{[]*w.Record{small, charge}, []*w.Record{charge}, []*w.Record{small}},
 		{[]*w.Record{hold, charge, large}, []*w.Record{hold, charge, large}, nil},
 		{[]*w.Record{small, large, charge, hold}, []*w.Record{charge, small, large}, nil},
 		{[]*w.Record{hold, charge, large, small}, []*w.Record{charge, small, large}, nil},
 		{[]*w.Record{large, hold, charge, missing}, []*w.Record{large, hold}, nil},
 	} {
 		latest, bad := newestReceipts(test.records)
-		if test.refused != nil {
-			name := test.refused.Digest()
+		for _, rejected := range test.refused {
+			name := rejected.Digest()
 			if w.CodeOf(bad[name]) != w.BindingMismatch {
 				t.Fatalf("bad link: %v", bad)
 			}
