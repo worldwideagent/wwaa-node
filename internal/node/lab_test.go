@@ -457,6 +457,50 @@ func TestSecondChangeOfAddress(t *testing.T) {
 	}
 }
 
+func TestClockConfirmationSavesReadBackTimes(t *testing.T) {
+	cfg := config(t, 1)
+	n, _ := opened(t, cfg)
+	now := n.clock.Now()
+	earlier := now.Add(-time.Hour)
+	n.readBack["old"] = earlier
+	n.readBack["ahead"] = now.Add(2 * time.Hour)
+	n.guard.Blocked = mesh.ClockJumped
+	if err := n.confirmClock(); err != nil {
+		t.Fatal(err)
+	}
+	confirmed := n.guard.Stored
+	if confirmed.Before(now) || confirmed.After(n.clock.Now()) {
+		t.Fatal("confirmation did not read the current time")
+	}
+	again, _ := opened(t, cfg)
+	for _, node := range []*Node{n, again} {
+		if len(node.readBack) != 2 || !node.readBack["old"].Equal(earlier) || !node.readBack["ahead"].Equal(confirmed) {
+			t.Errorf("read back %v after confirmation at %v", node.readBack, confirmed)
+		}
+	}
+}
+
+func TestClockCorrectionFromRecentContacts(t *testing.T) {
+	cfg := config(t, 1)
+	cfg.Final, cfg.Speed = true, 1
+	n, _ := opened(t, cfg)
+	farContacts(n, 0, 1, "/0")
+	now := n.guard.Stored.Add(time.Second)
+	ahead := now.Add(time.Hour)
+	n.observeClockLocked(ahead)
+	n.readBack["observed"] = ahead
+	n.observeClockLocked(now)
+	if n.guard.MaySign() || !n.readBack["observed"].Equal(ahead) {
+		t.Fatal("corrected a timestamp before the doubt ended")
+	}
+	id := n.table.Contacts()[0].ID
+	n.guard.Heard(id, now, now, n.clock.Forward())
+	n.observeClockLocked(now)
+	if !n.guard.MaySign() || !n.guard.Stored.Equal(now) || !n.readBack["observed"].Equal(now) {
+		t.Fatal("did not correct the observation when the contact confirmed the clock")
+	}
+}
+
 func TestNothingIsSignedWhileBlocked(t *testing.T) {
 	a := start(t, config(t, 1))
 	b := start(t, config(t, 2))

@@ -120,6 +120,43 @@ func netReload(t *testing.T, table *Table) *Table {
 	return again
 }
 
+func TestClockCorrectionKeepsTheContactAndItsWait(t *testing.T) {
+	table := NewTable("self", "public", &Region{}, netRnd())
+	table.Proven(netProof(netPeer("east", 1, 1, &Region{}), "card"), netAt(3600))
+	table.Proven(netProof(netPeer("west", 2, 1, &Region{}), "card"), netAt(-1800))
+	table.Failed("east", netAt(3650))
+	east := table.Get("east")
+	east.Retry = netAt(120)
+	table.ClockConfirmed(netAt(0))
+	again := netReload(t, table)
+	east = again.Get("east")
+	if !east.Known.Equal(netAt(0)) || !east.Answered.Equal(netAt(0)) || len(east.Fails) != 1 || !east.Fails[0].Equal(netAt(0)) {
+		t.Errorf("past observations after correction %+v", east)
+	}
+	if !east.Retry.Equal(netAt(120)) || !again.Get("west").Answered.Equal(netAt(-1800)) {
+		t.Error("confirmation changed a deadline or an earlier answer")
+	}
+	if len(again.Live(netAt(1799))) != 1 || len(again.Live(netAt(1800))) != 0 {
+		t.Error("the corrected answer must age from confirmation")
+	}
+}
+
+func TestClockCorrectionAndTheFirstCard(t *testing.T) {
+	table := NewTable("self", "public", &Region{}, netRnd())
+	table.Introduce(netPeer("friend", 1, 1, nil), "card", netAt(3600))
+	table.Trying("friend", netAt(3610))
+	before := table.named["friend"].Next
+	table.ClockConfirmed(netAt(0))
+	again := netReload(t, table)
+	c := again.named["friend"]
+	if !c.Given.Equal(netAt(0)) || !c.Tried.Equal(netAt(0)) || !again.turns[c.Payer].Equal(netAt(0)) {
+		t.Error("card observations still ahead of the confirmed time")
+	}
+	if c.Tries != 1 || !c.Next.Equal(before) || !c.given(netAt(86399)) || c.given(netAt(86400)) {
+		t.Error("card lost its wait, attempt count or first day")
+	}
+}
+
 func TestReviewTimesFromAWrongClock(t *testing.T) {
 	wrong := netAt(0).Add(netYears) // the clock was ahead, and is right after the restart
 	table := NewTable("self", "public", &Region{}, netRnd())
