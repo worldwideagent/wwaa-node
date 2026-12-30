@@ -364,16 +364,15 @@ func (n *Node) withdraw(listing string) (revision string, err error) {
 	return r.Str("revision"), nil
 }
 
-// confirmClock is the operator who confirms the time that the node shows (MSH-031). What could not be signed until
-// now is signed and published.
+// confirmClock confirms the current wall time (MSH-031) and resumes publication.
 func (n *Node) confirmClock() error {
 	n.mu.Lock()
-	n.guard.Look(n.clock.Now(), n.clock.Forward())
+	now := n.clock.Now()
+	n.guard.Look(now, n.clock.Forward())
 	n.guard.Confirm()
-	n.table.ClockConfirmed(n.clock.Now())
+	n.clockConfirmedLocked(now)
 	left := n.blockedLocked()
 	n.mu.Unlock()
-	n.changed.Store(true)
 	if err := n.save(); err != nil {
 		return err
 	}

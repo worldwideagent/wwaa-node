@@ -593,7 +593,20 @@ func netRunState(t *testing.T, c netCase) any {
 		}
 		list = append(list, &contact)
 	}
-	readBack := slices.Repeat([]time.Time{netAt(-60)}, int(c.number(t, "read_back")))
+	var readBack []time.Time
+	if c.has("returned") {
+		var ages map[string]int64
+		c.read(t, "returned", &ages)
+		for _, age := range ages {
+			at := netAt(-age)
+			if age < 0 {
+				at = notAhead(at, netAt(-c.number(t, "confirmed")))
+			}
+			readBack = append(readBack, at)
+		}
+	} else {
+		readBack = slices.Repeat([]time.Time{netAt(-60)}, int(c.number(t, "read_back")))
+	}
 	state, reasons := StateRecent(c.boolean(t, "on"), list, c.boolean(t, "own_record"), readBack, netAt(0))
 	if reasons == nil {
 		reasons = []string{}

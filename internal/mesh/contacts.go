@@ -1006,17 +1006,32 @@ func (t *Table) Get(id string) *Contact { return t.contacts[id] }
 // Own is the own region, or nil.
 func (t *Table) Own() *Region { return copyRegion(t.own) }
 
-// ClockConfirmed sets the stored answers that lie ahead of a time that the operator has
-// confirmed to it (MSH-031). Until then such an answer counts as very long ago.
+// ClockConfirmed brings past observations back to the confirmed wall time
+// when they lie ahead of it (MSH-031). Retry deadlines stay in place.
 func (t *Table) ClockConfirmed(now time.Time) {
-	for _, list := range [][]*Contact{t.Contacts(), t.Former()} {
+	for _, list := range [][]*Contact{t.aged, t.former.list, t.unplaced.list} {
 		for _, c := range list {
 			c.confirmed(now)
 		}
 	}
+	for _, list := range []map[string]*Candidate{t.named, t.aside} {
+		for _, c := range list {
+			c.Tried = notAhead(c.Tried, now)
+			c.Given = notAhead(c.Given, now)
+		}
+	}
+	for id, at := range t.turns {
+		t.turns[id] = notAhead(at, now)
+	}
 }
 
-func (c *Contact) confirmed(now time.Time) { c.Answered = notAhead(c.Answered, now) }
+func (c *Contact) confirmed(now time.Time) {
+	c.Known = notAhead(c.Known, now)
+	c.Answered = notAhead(c.Answered, now)
+	for i, at := range c.Fails {
+		c.Fails[i] = notAhead(at, now)
+	}
+}
 
 // Live gives the contacts that answered within the last 30 minutes.
 func (t *Table) Live(now time.Time) []*Contact {

@@ -241,6 +241,45 @@ func (n *Node) hostKey(ip netip.Addr) string {
 	return mesh.HostKey(ip)
 }
 
+// Record the age of a contact or a returned record from the confirmed time
+// if the node observed it while the wall clock was ahead (MSH-031).
+func (n *Node) clockConfirmedLocked(now time.Time) {
+	n.table.ClockConfirmed(now)
+	for id, at := range n.readBack {
+		if at.After(now) {
+			n.readBack[id] = now
+		}
+	}
+	n.changed.Store(true)
+}
+
+// observeClockLocked compares the clocks before the node decides whether it
+// may sign or expire records (MSH-031).
+func (n *Node) observeClockLocked(now time.Time) string {
+	tell := n.guard.Look(now, n.clock.Forward())
+	// Contacts can end a doubt even if the operator is away.
+	blocked := n.guard.Blocked != ""
+	var away []time.Duration
+	if n.rules.long {
+		away = n.guard.Recent(func(id string) bool { return n.table.Get(id) != nil })
+	} else {
+		for _, c := range n.table.Live(now) {
+			if x := n.info[c.ID]; x != nil {
+				away = append(away, x.Away)
+			}
+		}
+	}
+	if ct := n.guard.Contacts(away, true); tell == "" {
+		tell = ct
+	}
+	if n.guard.Blocked != "" { // also a doubt that began when the node was opened
+		tell = n.guard.Blocked
+	} else if blocked {
+		n.clockConfirmedLocked(now)
+	}
+	return tell
+}
+
 // watch looks at the clocks (MSH-031), deletes what has ended and stores the state.
 func (n *Node) watch() {
 	last := ""
@@ -252,26 +291,7 @@ func (n *Node) watch() {
 		}
 		n.mu.Lock()
 		now := n.clock.Now()
-		tell := n.guard.Look(now, n.clock.Forward())
-		// Live contacts are asked even while the clock is in doubt, because their
-		// agreement is what ends it (MSH-031). Without one, the nodes that answered
-		// are not kept as a separate list here.
-		var away []time.Duration
-		if n.rules.long {
-			away = n.guard.Recent(func(id string) bool { return n.table.Get(id) != nil })
-		} else {
-			for _, c := range n.table.Live(now) {
-				if x := n.info[c.ID]; x != nil {
-					away = append(away, x.Away)
-				}
-			}
-		}
-		if ct := n.guard.Contacts(away, true); tell == "" {
-			tell = ct
-		}
-		if n.guard.Blocked != "" { // also a doubt that began when the node was opened
-			tell = n.guard.Blocked
-		}
+		tell := n.observeClockLocked(now)
 		if i%10 == 0 && n.guard.MayDelete() {
 			n.hold.Expire(now)
 		}
