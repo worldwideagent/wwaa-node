@@ -57,6 +57,40 @@ The running node gives a local `find` command one minute to search. If the searc
 
 To stop a node and withdraw its records cleanly, run `./wwaa-node leave -data ./n3`. You can also try three nodes in containers with [deploy/compose.yaml](deploy/compose.yaml).
 
+## Decide what this node keeps
+
+Use `find -json` to read the `issuer`, `listing_id` and `digest` of a listing.
+The following example assumes those values are in `issuer`, `listing` and
+`digest`. Run the commands on the machine that holds the data folder.
+They also work while the node is stopped.
+
+```sh
+./wwaa-node decide -data ./n2 refuse issuer "$issuer"
+./wwaa-node decide -data ./n2 keep listing "$issuer" "$listing"
+./wwaa-node decide -data ./n2 refuse object "$digest"
+./wwaa-node decide -data ./n2 list
+```
+
+The first decision applies to the issuer's listings, feeds, notices and
+`wwap.held` records. The second allows one listing across revisions.
+The third refuses just one revision by its object name. The narrowest
+decision applies. To end those decisions in reverse order, run
+
+```sh
+./wwaa-node decide -data ./n2 end object "$digest"
+./wwaa-node decide -data ./n2 end listing "$issuer" "$listing"
+./wwaa-node decide -data ./n2 end issuer "$issuer"
+```
+
+Decisions last until you end them. A refused listing leaves the local
+index and the publication schedule. A fresh offer is needed to store
+it again. Old journal entries can remain on disk until compaction.
+Keep the data folder and the output of `decide list` private.
+
+Other nodes make their own decisions. A topic answer can include an
+omission count in `left-out/1`. A request for a specific refused object
+can receive `NOT_WANTED` (MSH-066). Agreements and payments stay in force.
+
 ## Running on a server
 
 Read [OPERATING.md](OPERATING.md) before you run a node on a server. After `init`, move `identity.key` and `identity-next.key` off the server to offline storage. The running node never needs them. Open one TCP port for HTTPS with TLS 1.3 encryption, or omit `-address` to run as a client behind a router without an open port.

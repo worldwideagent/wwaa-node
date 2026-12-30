@@ -18,20 +18,49 @@ type LocalChoice struct {
 	Decision Decision       `json:"decision"`
 }
 
+// ChangeChoice applies a decision about one subject. A nil decision ends
+// just that choice, so a previous wider one can apply again (MSH-066).
+func (h *Holder) ChangeChoice(about RefusalSubject, d *Decision, now time.Time) error {
+	if h.choices == nil && d == nil {
+		return nil
+	}
+	if h.choices == nil {
+		h.choices = &Choices{}
+	}
+	if d == nil {
+		delete(h.choices.Local, about)
+	} else {
+		if h.choices.Local == nil {
+			h.choices.Local = map[RefusalSubject]Decision{}
+		}
+		h.choices.Local[about] = *d
+	}
+	return h.refreshChoices(now)
+}
+
+// LocalChoices omits the private descriptions of records we turned away.
+func (h *Holder) LocalChoices(now time.Time) []LocalChoice {
+	if h.choices == nil {
+		return nil
+	}
+	var local []LocalChoice
+	for about, d := range h.choices.Local {
+		if !d.Until.IsZero() && !now.Before(d.Until) {
+			continue
+		}
+		local = append(local, LocalChoice{about, d})
+	}
+	return local
+}
+
 // SaveChoices takes a snapshot of local decisions, including explicit
 // exceptions. Lists supplied by other operators are a separate input.
 func (h *Holder) SaveChoices(now time.Time) *SavedChoices {
 	c := h.choices
-	if c == nil || len(c.Local) == 0 && len(c.Files) == 0 {
+	if c == nil {
 		return nil
 	}
-	saved := &SavedChoices{Files: copyFiles(c.Files)}
-	for about, d := range c.Local {
-		if !d.Until.IsZero() && !now.Before(d.Until) {
-			continue
-		}
-		saved.Local = append(saved.Local, LocalChoice{about, d})
-	}
+	saved := &SavedChoices{Local: h.LocalChoices(now), Files: copyFiles(c.Files)}
 	if len(saved.Local) == 0 && len(saved.Files) == 0 {
 		return nil
 	}

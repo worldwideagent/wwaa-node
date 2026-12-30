@@ -13,6 +13,14 @@ type RefusalSubject struct {
 	Object, Issuer, ListingID string
 }
 
+// CheckSubject reads the same three forms of "about" for local decisions.
+func CheckSubject(m map[string]any) (RefusalSubject, error) {
+	if err := wwap.CheckForm("mesh.about", m); err != nil {
+		return RefusalSubject{}, err
+	}
+	return refusalSubject(m), nil
+}
+
 func refusalSubject(m map[string]any) RefusalSubject {
 	var s RefusalSubject
 	s.Object, _ = m["object"].(string)

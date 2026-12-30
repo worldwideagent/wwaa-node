@@ -185,25 +185,13 @@ func (b *Reports) Receive(report map[string]any, group string, now time.Time) (m
 	}
 	if !objection && slices.Contains(b.actsOn, class) && !b.acted[about] {
 		d := Decision{Refuse: true, Reason: class, Until: now.Add(7 * day)}
-		if err := b.apply(about, d, now); err != nil {
+		if err := b.holder.ChangeChoice(about, &d, now); err != nil {
 			return nil, err
 		}
 		b.acted[about] = true
 	}
 	b.pending[id] = pendingReport{about, group, raw, now}
 	return reportReply(id, "received", now, nil), nil
-}
-
-func (b *Reports) apply(about RefusalSubject, d Decision, now time.Time) error {
-	h := b.holder
-	if h.choices == nil {
-		h.choices = &Choices{}
-	}
-	if h.choices.Local == nil {
-		h.choices.Local = map[RefusalSubject]Decision{}
-	}
-	h.choices.Local[about] = d
-	return h.refreshChoices(now)
 }
 
 // Avoid walking a month of answers on every submission.
@@ -237,7 +225,7 @@ func (b *Reports) Decide(about RefusalSubject, d Decision, text *string, now tim
 	if err := CheckReportReply(ids[0], reportReply(ids[0], state, now, note)); err != nil {
 		return err
 	}
-	if err := b.apply(about, d, now); err != nil {
+	if err := b.holder.ChangeChoice(about, &d, now); err != nil {
 		return err
 	}
 	b.trackExpiry(now)
