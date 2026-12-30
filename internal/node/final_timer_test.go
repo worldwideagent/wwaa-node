@@ -224,6 +224,65 @@ func TestFinalPublishSoonUsesOneKeyAndOneSlotTurn(t *testing.T) {
 	})
 }
 
+func TestFinalSlotWaitSurvivesAStop(t *testing.T) {
+	c := config(t, 1)
+	c.Final, c.Speed = true, 1
+	a, _ := opened(t, c)
+	if err := a.signRecords(); err != nil {
+		t.Fatal(err)
+	}
+	listing := ownOf(a, "wwap.listing")
+	slot := mesh.SlotOf(listing.rec)
+	start := a.slotNow()
+	a.slotUsed(listing, start.Add(-300*time.Second))
+	a.slotUsed(ownOf(a, "wwap.node"), start.Add(-600*time.Second))
+	if err := a.save(); err != nil {
+		t.Fatal(err)
+	}
+	_ = a.hold.Close()
+	a.server.close()
+	b, _ := opened(t, c)
+	if b.slotReady(listing, b.slotNow()) {
+		t.Fatal("a restart allowed a second immediate action for the listing")
+	}
+	if len(b.slotAt) != 1 {
+		t.Fatal("kept an expired wait")
+	}
+	end := b.slotAt[slot].Add(600 * time.Second)
+	if left := end.Sub(b.slotNow()); left > 300*time.Second {
+		t.Fatalf("the wait started again on reopening: %v left", left)
+	}
+	if b.slotReady(listing, end.Add(-time.Nanosecond)) || !b.slotReady(listing, end) {
+		t.Fatal("the saved slot wait must end at 600 seconds")
+	}
+}
+
+func TestFinalSlotWaitUsesElapsedTime(t *testing.T) {
+	c := config(t, 1)
+	c.Final, c.Speed = true, 1
+	a, _ := opened(t, c)
+	if err := a.signRecords(); err != nil {
+		t.Fatal(err)
+	}
+	listing := ownOf(a, "wwap.listing")
+	a.slotUsed(listing, a.slotNow())
+	a.clock.offset.Add(time.Hour.Milliseconds())
+	if a.slotReady(listing, a.slotNow()) {
+		t.Fatal("a change to the wall clock ended the wait")
+	}
+	if err := a.save(); err != nil {
+		t.Fatal(err)
+	}
+	stored, _, err := a.read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	slot := mesh.SlotOf(listing.rec)
+	if mesh.SlotWait(false, stored.SlotAt[slot], a.clock.Now()) == 0 {
+		t.Fatal("the saved wait did not survive a change to the wall clock")
+	}
+}
+
 func TestFinalRecordSignedWithoutContactWaitsForTimer(t *testing.T) {
 	c := config(t, 1)
 	c.Final = true

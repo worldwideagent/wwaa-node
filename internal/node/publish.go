@@ -457,7 +457,7 @@ func (n *Node) nowSays(o *own, k *ownKey, r *round) (*own, *ownKey) {
 		for _, id := range next.keys {
 			if id.ListKey == k.ListKey {
 				next.done, id.busy, id.round, r.holders = true, true, r, map[string]string{}
-				n.slotUsed(next, n.clock.Now())
+				n.slotUsed(next, n.slotNow())
 				return next, id
 			}
 		}
@@ -847,7 +847,7 @@ func (n *Node) publishSoon() {
 	// What was collected before a panic is complete and is published.
 	foreign(n, "publish/soon", "store", nil, true, func() {
 		if len(n.table.Contacts()) > 0 {
-			now := n.clock.Now()
+			now := n.slotNow()
 			for _, o := range n.records {
 				if o.done {
 					continue
@@ -891,6 +891,26 @@ func (n *Node) publishSoon() {
 	})
 }
 
+// Use elapsed time for a running wait. Only the times written to disk
+// are on the wall clock, so a process restart counts the time away.
+func (n *Node) slotNow() time.Time {
+	return n.clock.start.Add(n.clock.Forward())
+}
+
+// slotTimes transfers only the active slot waits between the two clocks.
+// A past event ahead of the new reading starts with age zero (MSH-031).
+func slotTimes(slots map[string]time.Time, from, to time.Time) map[string]time.Time {
+	active := make(map[string]time.Time)
+	for slot, at := range slots {
+		if mesh.SlotWait(false, at, from) == 0 {
+			delete(slots, slot)
+			continue
+		}
+		active[slot] = to.Add(min(0, at.Sub(from)))
+	}
+	return active
+}
+
 // slotReady tells whether this record may start an action at once. A withdrawal always may. Another change of a slot
 // may, when that slot has not started one in the last 600 seconds.
 func (n *Node) slotReady(o *own, now time.Time) bool {
@@ -908,6 +928,7 @@ func (n *Node) slotUsed(o *own, now time.Time) {
 			n.slotAt = map[string]time.Time{}
 		}
 		n.slotAt[slot] = now
+		n.changed.Store(true)
 	}
 }
 
