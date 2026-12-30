@@ -51,6 +51,7 @@ type Node struct {
 	count         Counters
 	began         time.Time
 	outMu         sync.Mutex
+	saveMu        sync.Mutex // an old snapshot must never replace a newer operator decision
 	panicMu       sync.Mutex
 	imports       sync.Mutex // one import of the operator at a time: limit, offer and timetable belong together
 	panicAt       map[string]time.Time
@@ -162,6 +163,7 @@ type stateFile struct {
 	Hands    map[string]*hand     `json:"hands"`
 	ReadBack map[string]time.Time `json:"read_back"`
 	SlotAt   map[string]time.Time `json:"slot_at,omitempty"`
+	Choices  *mesh.SavedChoices   `json:"choices,omitempty"`
 	Moved    time.Time            `json:"moved"`
 	Reached  time.Time            `json:"reached,omitempty"`
 	Stated   string               `json:"stated"`
@@ -359,7 +361,7 @@ func (n *Node) load(f stateFile, hasState bool, now time.Time) error {
 			n.readBack[id] = at
 		}
 		n.slotAt = slotTimes(f.SlotAt, now, n.slotNow())
-		return nil
+		return n.hold.RestoreChoices(f.Choices, n.choiceTime(now))
 	}
 	// MSH-038: a new node knows fewer than 32 nodes and takes the whole space.
 	// Its record states no region until it has chosen one, after the first lookup of its own id key that brought an answer.
@@ -380,8 +382,18 @@ func empty[T any](list map[string]*T) bool {
 	return false
 }
 
+// A jump of the wall clock cannot end a refusal or discard omission counts.
+func (n *Node) choiceTime(now time.Time) time.Time {
+	if !n.guard.MayDelete() {
+		return n.guard.Stored
+	}
+	return now
+}
+
 // save stores what has to survive a restart (MSH-029).
 func (n *Node) save() error {
+	n.saveMu.Lock()
+	defer n.saveMu.Unlock()
 	var b, t []byte
 	var err error
 	if foreign(n, "save/state", "store", nil, true, func() {
@@ -393,7 +405,7 @@ func (n *Node) save() error {
 		}
 		f := stateFile{Table: t, Covers: n.covers, Timer: n.timer, Checks: n.checks, Guard: n.guard, Info: n.info, Hands: n.hands, ReadBack: n.readBack,
 			Moved: n.moved, Reached: n.reached, Stated: n.stated, Second: n.second, Hosts: n.hosts, Gone: n.gone, Heard: n.outside.heardUntil(now), Young: n.young, Choosing: n.choosing,
-			Foreign: n.foreignNamesLocked()}
+			Foreign: n.foreignNamesLocked(), Choices: n.hold.SaveChoices(n.choiceTime(now))}
 		if n.cfg.Final {
 			f.SlotAt = slotTimes(n.slotAt, n.slotNow(), now)
 			n.renewCopies()

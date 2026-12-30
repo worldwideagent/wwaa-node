@@ -30,9 +30,9 @@ type Choices struct {
 // Only this information survives in the omission count. No body, signature,
 // address or explanation is needed to answer a later question.
 type omittedRecord struct {
-	name, kind, issuer, slot string
-	keys                     []ListKey
-	end                      time.Time
+	Name, Kind, Issuer, Slot string
+	Keys                     []ListKey
+	End                      time.Time
 }
 
 func description(it *item) omittedRecord {
@@ -42,23 +42,23 @@ func description(it *item) omittedRecord {
 // subjects is ordered from the narrowest to the broadest decision. A refusal
 // by issuer does not remove nodes, identities or revocations.
 func (r omittedRecord) subjects(c *Choices) []RefusalSubject {
-	keys := []RefusalSubject{{Object: r.name}}
-	for _, file := range c.Files[r.name] {
+	keys := []RefusalSubject{{Object: r.Name}}
+	for _, file := range c.Files[r.Name] {
 		keys = append(keys, RefusalSubject{Object: file})
 	}
-	switch r.kind {
+	switch r.Kind {
 	case "wwap.listing":
-		id := strings.TrimPrefix(r.slot, joinSpace([]string{r.kind, r.issuer})+" ")
-		keys = append(keys, RefusalSubject{Issuer: r.issuer, ListingID: id})
+		id := strings.TrimPrefix(r.Slot, joinSpace([]string{r.Kind, r.Issuer})+" ")
+		keys = append(keys, RefusalSubject{Issuer: r.Issuer, ListingID: id})
 	case "wwap.held":
-		if strings.HasPrefix(r.slot, joinSpace([]string{r.kind, r.issuer, "file"})+" ") && len(r.keys) > 0 {
-			keys = append(keys, RefusalSubject{Object: r.keys[0].Value})
+		if strings.HasPrefix(r.Slot, joinSpace([]string{r.Kind, r.Issuer, "file"})+" ") && len(r.Keys) > 0 {
+			keys = append(keys, RefusalSubject{Object: r.Keys[0].Value})
 		}
 	case "wwap.feed", "wwap.notice":
 	default:
 		return keys
 	}
-	return append(keys, RefusalSubject{Issuer: r.issuer})
+	return append(keys, RefusalSubject{Issuer: r.Issuer})
 }
 
 func (c *Choices) explicit(keys []RefusalSubject, now time.Time) (Decision, bool) {
@@ -99,18 +99,22 @@ func (c *Choices) resolve(keys []RefusalSubject, now time.Time, names map[ListNa
 	return d
 }
 
+func copyFiles(in map[string][]string) map[string][]string {
+	files := maps.Clone(in)
+	for name, names := range files {
+		files[name] = slices.Clone(names)
+	}
+	return files
+}
+
 // ApplyChoices takes newly refused records out of the holder, retaining their
 // slot marks. Ending a refusal cannot bring a deleted record back. A fresh
 // offer is needed. The caller serializes this with the other holder methods.
 func (h *Holder) ApplyChoices(c Choices, now time.Time) error {
-	files := maps.Clone(c.Files)
-	for name, names := range files {
-		files[name] = slices.Clone(names)
-	}
 	if h.choices == nil {
 		h.choices = &Choices{}
 	}
-	h.choices.Local, h.choices.Files = maps.Clone(c.Local), files
+	h.choices.Local, h.choices.Files = maps.Clone(c.Local), copyFiles(c.Files)
 	return h.refreshChoices(now)
 }
 
@@ -131,9 +135,26 @@ func (h *Holder) refreshChoices(now time.Time) error {
 	return nil
 }
 
+// A question can arrive while the clock is in doubt. Ignore an expired
+// omission in the reply, but leave deletion to Expire (MSH-031).
+func (r omittedRecord) ended(now time.Time) bool {
+	return !r.End.IsZero() && !now.Before(r.End)
+}
+
+// The record or the operator's decision may end first.
+func (h *Holder) omissionDue(r omittedRecord, now, next time.Time) time.Time {
+	if !r.End.IsZero() && r.End.Before(next) {
+		next = r.End
+	}
+	if until := h.choices.decision(r, now).Until; !until.IsZero() && until.Before(next) {
+		next = until
+	}
+	return next
+}
+
 func (h *Holder) pruneOmitted(now time.Time) {
 	for name, r := range h.omitted {
-		if !r.end.IsZero() && !now.Before(r.end) || !h.choices.decision(r, now).Refuse {
+		if r.ended(now) || !h.choices.decision(r, now).Refuse {
 			h.forgetOmitted(name)
 		}
 	}
@@ -142,35 +163,33 @@ func (h *Holder) pruneOmitted(now time.Time) {
 // MSH-066 permits an undercount. Never retain more than 1,024 refused
 // records under a key. The holder's normal mark budget bounds the whole set.
 func (h *Holder) rememberOmitted(r omittedRecord, now time.Time) {
-	if len(r.keys) == 0 || (!r.end.IsZero() && !now.Before(r.end)) {
+	if len(r.Keys) == 0 || r.ended(now) {
 		return
 	}
 	if h.omitted == nil {
 		h.omitted = make(map[string]omittedRecord)
 		h.omittedCount = map[ListKey]int{}
 	}
-	if _, known := h.omitted[r.name]; known {
+	if _, known := h.omitted[r.Name]; known {
 		return
-	}
-	if len(h.omitted) >= h.Limits.Marks {
-		h.pruneOmitted(now)
 	}
 	if len(h.omitted) >= h.Limits.Marks {
 		return
 	}
-	for _, key := range r.keys {
+	for _, key := range r.Keys {
 		if h.omittedCount[key] >= 1024 {
 			return
 		}
 	}
-	h.omitted[r.name] = r
-	for _, key := range r.keys {
+	h.omitted[r.Name] = r
+	h.due = h.omissionDue(r, now, h.due)
+	for _, key := range r.Keys {
 		h.omittedCount[key]++
 	}
 }
 
 func (h *Holder) forgetOmitted(name string) {
-	for _, key := range h.omitted[name].keys {
+	for _, key := range h.omitted[name].Keys {
 		h.omittedCount[key]--
 		if h.omittedCount[key] == 0 {
 			delete(h.omittedCount, key)
@@ -217,16 +236,15 @@ func (h *Holder) leftOut(w *wanted, now time.Time) map[string]any {
 	if w.region == nil || len(h.omitted) == 0 {
 		return nil
 	}
-	h.pruneOmitted(now)
 	count := 0
 	names := map[ListName]bool{}
 	for _, r := range h.omitted {
-		if len(w.types) > 0 && !slices.Contains(w.types, r.kind) {
+		if r.ended(now) || len(w.types) > 0 && !slices.Contains(w.types, r.Kind) {
 			continue
 		}
-		for _, k := range r.keys {
+		for _, k := range r.Keys {
 			if w.region.Contains(OfKey(k.Key())) {
-				if h.choices.sources(r, now, names).Reason != "child-abuse" {
+				if d := h.choices.sources(r, now, names); d.Refuse && d.Reason != "child-abuse" {
 					count++
 				}
 				break
@@ -244,11 +262,10 @@ func (h *Holder) leftOut(w *wanted, now time.Time) map[string]any {
 func (h *Holder) GetAt(name string, now time.Time) ([]byte, error) {
 	h.tick(now)
 	r := h.omitted[name]
-	if !r.end.IsZero() && !now.Before(r.end) {
-		h.forgetOmitted(name)
+	if r.ended(now) {
 		r = omittedRecord{}
 	}
-	r.name = name
+	r.Name = name
 	if d := h.choices.decision(r, now); d.Refuse {
 		if d.Reason == "child-abuse" {
 			return nil, wwap.Refuse(wwap.NotHeld, "object not held")
@@ -263,5 +280,5 @@ func (h *Holder) GetAt(name string, now time.Time) ([]byte, error) {
 
 // WantsObject is the decision before accepting file bytes (MSH-021).
 func (c *Choices) WantsObject(name string, now time.Time) bool {
-	return c == nil || len(c.Files[name]) > 0 && !c.decision(omittedRecord{name: name}, now).Refuse
+	return c == nil || len(c.Files[name]) > 0 && !c.decision(omittedRecord{Name: name}, now).Refuse
 }

@@ -89,11 +89,12 @@ func (h *Holder) reportSubject(about RefusalSubject, now time.Time) (bool, Decis
 			return true, Decision{}, it.Issuer
 		}
 	}
-	h.pruneOmitted(now)
 	// Only the record itself identifies its issuer. A wwap.held
 	// about a file does not make the holder that file's issuer.
-	if r, ok := h.omitted[about.Object]; ok {
-		return false, c.decision(r, now), r.issuer
+	if r, ok := h.omitted[about.Object]; ok && !r.ended(now) {
+		if d := c.decision(r, now); d.Refuse {
+			return false, d, r.Issuer
+		}
 	}
 	keys := []RefusalSubject{about}
 	if about.ListingID != "" {
@@ -104,8 +105,11 @@ func (h *Holder) reportSubject(about RefusalSubject, now time.Time) (bool, Decis
 		// A broad question can cover several refusals. Its public
 		// answer must be independent of their iteration order.
 		for _, r := range h.omitted {
-			if slices.Contains(r.subjects(c), about) {
-				d = c.decision(r, now)
+			if r.ended(now) || !slices.Contains(r.subjects(c), about) {
+				continue
+			}
+			if decision := c.decision(r, now); decision.Refuse {
+				d = decision
 				if d.Reason != "child-abuse" {
 					break
 				}

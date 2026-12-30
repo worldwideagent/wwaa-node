@@ -1055,6 +1055,7 @@ func (h *Holder) Expire(now time.Time) {
 	if since >= 0 && (now.Before(h.due) && !over || since < lookEvery) {
 		return
 	}
+	h.pruneOmitted(now)
 	names, floor := h.ended(now)
 	for len(names) > 0 {
 		n := min(len(names), dropAtOnce)
@@ -1173,6 +1174,9 @@ func (h *Holder) ended(now time.Time) (names []string, floor map[string]int64) {
 // come and that is still needed is looked at again after an hour.
 func (h *Holder) nextEnd(now time.Time) time.Time {
 	next := now.Add(day) // for the marks
+	for _, r := range h.omitted {
+		next = h.omissionDue(r, now, next)
+	}
 	for _, it := range h.items {
 		e := it.end()
 		if !now.Before(e) {

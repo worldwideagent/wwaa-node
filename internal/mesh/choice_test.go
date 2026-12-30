@@ -98,12 +98,13 @@ func TestOmittedPlaces(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := range 1025 {
-		h.rememberOmitted(omittedRecord{name: fmt.Sprint(i), issuer: "issuer", kind: "wwap.feed", keys: []ListKey{{"id", "issuer"}}}, now)
+		h.rememberOmitted(omittedRecord{Name: fmt.Sprint(i), Issuer: "issuer", Kind: "wwap.feed", Keys: []ListKey{{"id", "issuer"}}}, now)
 	}
 	if len(h.omitted) != 1024 {
 		t.Fatal(len(h.omitted))
 	}
-	h.pruneOmitted(now.Add(time.Hour))
+	h.Expire(now)
+	h.Expire(now.Add(time.Hour))
 	if len(h.omitted)+len(h.omittedCount) != 0 {
 		t.Fatal("expired refusals kept places")
 	}

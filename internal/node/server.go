@@ -557,9 +557,15 @@ func (s *server) get(w http.ResponseWriter, r *http.Request) {
 	}
 	name := r.PathValue("algorithm") + ":" + r.PathValue("hex")
 	var b []byte
-	var ok bool
-	if foreign(s.n, "get/store", group, []byte(name), true, func() { b, ok = s.n.hold.Get(name) }) || !ok {
+	var err error
+	if foreign(s.n, "get/store", group, []byte(name), true, func() {
+		b, err = s.n.hold.GetAt(name, s.n.clock.Now())
+	}) {
 		refuse(w, wwap.Refuse(wwap.NotHeld, "not here"))
+		return
+	}
+	if err != nil {
+		refuse(w, err)
 		return
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")
