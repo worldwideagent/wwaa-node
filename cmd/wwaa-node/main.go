@@ -28,7 +28,7 @@ func main() {
 
 func run(args []string, in io.Reader, out, errOut io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("choose a command: init, run, status, card, join, pack, take, find, put, renew, confirm-clock, confirm-single, leave, or version")
+		return errors.New("choose a command: init, run, status, card, join, pack, take, find, put, decide, renew, confirm-clock, confirm-single, leave, or version")
 	}
 	switch args[0] {
 	case "init":
@@ -49,6 +49,8 @@ func run(args []string, in io.Reader, out, errOut io.Writer) error {
 		return findCommand(args[1:], out, errOut)
 	case "put":
 		return putCommand(args[1:], out, errOut)
+	case "decide":
+		return decideCommand(args[1:], out, errOut)
 	case "renew":
 		return renewCommand(args[1:], out, errOut)
 	case "confirm-clock":

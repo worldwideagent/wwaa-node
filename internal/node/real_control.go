@@ -2,6 +2,7 @@ package node
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -99,6 +100,22 @@ func (n *Node) ControlSocket() error {
 			results, err = n.PutBytes(b)
 			if err == nil {
 				writeJSON(w, obj{"results": results})
+				return
+			}
+		}
+		http.Error(w, err.Error(), http.StatusBadRequest)
+	})
+	mux.HandleFunc("POST /decide", func(w http.ResponseWriter, r *http.Request) {
+		var c Choice
+		b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 4096))
+		if err == nil {
+			err = json.Unmarshal(b, &c)
+		}
+		if err == nil {
+			var result []Choice
+			result, err = n.Decide(c)
+			if err == nil {
+				writeJSON(w, result)
 				return
 			}
 		}
