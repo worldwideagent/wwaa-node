@@ -102,10 +102,10 @@ func (g *ClockGuard) Look(wall time.Time, steady time.Duration) (tell string) {
 		tell = ClockAhead
 	case wall.Before(g.Stored) && g.Stored.Sub(wall) > clockSlack:
 		tell = ClockWentBack
-	case wall.Before(g.Stored):
-		g.holdSign = true
 	case g.started && (wall.Sub(g.wall)-(steady-g.steady)).Abs() > clockSlack:
 		tell = ClockJumped
+	case wall.Before(g.Stored):
+		g.holdSign = true
 	}
 	g.started, g.wall, g.steady = true, wall, steady
 	if tell != "" {

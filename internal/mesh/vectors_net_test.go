@@ -1223,8 +1223,9 @@ var netStepsOf = map[string]func(t *testing.T, s *netStory, step netCase) any{
 		return netObject{"as_of": s.guard.wall.Unix()}
 	},
 	"starts-again": func(t *testing.T, s *netStory, step netCase) any {
-		// The stored instant is kept. The next look is a new start.
+		// The restart itself supplies the first reading of both clocks.
 		s.guard = &ClockGuard{Stored: s.guard.Stored}
+		s.guard.Look(time.Unix(step.number(t, "wall"), 0), time.Duration(step.number(t, "forward"))*time.Second)
 		return netAccepted
 	},
 	"covers": func(t *testing.T, s *netStory, step netCase) any {
