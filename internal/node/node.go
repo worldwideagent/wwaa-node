@@ -161,6 +161,7 @@ type stateFile struct {
 	Info     map[string]*info     `json:"info"`
 	Hands    map[string]*hand     `json:"hands"`
 	ReadBack map[string]time.Time `json:"read_back"`
+	SlotAt   map[string]time.Time `json:"slot_at,omitempty"`
 	Moved    time.Time            `json:"moved"`
 	Reached  time.Time            `json:"reached,omitempty"`
 	Stated   string               `json:"stated"`
@@ -357,6 +358,7 @@ func (n *Node) load(f stateFile, hasState bool, now time.Time) error {
 		for id, at := range f.ReadBack {
 			n.readBack[id] = at
 		}
+		n.slotAt = slotTimes(f.SlotAt, now, n.slotNow())
 		return nil
 	}
 	// MSH-038: a new node knows fewer than 32 nodes and takes the whole space.
@@ -393,6 +395,7 @@ func (n *Node) save() error {
 			Moved: n.moved, Reached: n.reached, Stated: n.stated, Second: n.second, Hosts: n.hosts, Gone: n.gone, Heard: n.outside.heardUntil(now), Young: n.young, Choosing: n.choosing,
 			Foreign: n.foreignNamesLocked()}
 		if n.cfg.Final {
+			f.SlotAt = slotTimes(n.slotAt, n.slotNow(), now)
 			n.renewCopies()
 		}
 		if n.rules.long {
