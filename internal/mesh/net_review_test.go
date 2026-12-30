@@ -44,6 +44,36 @@ func TestReviewClockThatWasSet(t *testing.T) {
 	}
 }
 
+func TestClockAfterAPause(t *testing.T) {
+	for _, elapsed := range []time.Duration{299 * time.Second, 300 * time.Second} {
+		var g ClockGuard
+		g.Look(netAt(10), 0)
+		// The wall clock went back by one second. The difference between
+		// the two clocks changed by 300 or 301 seconds (MSH-031).
+		tell := g.Look(netAt(9), elapsed)
+		if g.MaySign() || !g.Stored.Equal(netAt(10)) {
+			t.Fatal("a step back must keep the stored instant and stop signing")
+		}
+		if elapsed == 299*time.Second {
+			if tell != "" || !g.MayDelete() {
+				t.Error("at 300 seconds only signing waits")
+			}
+			continue
+		}
+		if tell != ClockJumped || g.MayDelete() {
+			t.Error("the forward clock advanced 301 seconds more than the wall clock")
+		}
+		g.Look(netAt(11), elapsed+2*time.Second)
+		if g.MaySign() || g.MayDelete() {
+			t.Error("passing the stored instant alone cannot settle the doubt")
+		}
+		g.Contacts([]time.Duration{0}, true)
+		if !g.MaySign() || !g.MayDelete() {
+			t.Error("one agreeing contact should settle the doubt")
+		}
+	}
+}
+
 func TestReviewClockIsWrongAtTheStart(t *testing.T) { // MSH-062: no valid record is destroyed
 	g := &ClockGuard{Stored: netAt(0)}
 	for run := range 2 { // the second start must not take the wrong time for a good one
